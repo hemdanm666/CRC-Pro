@@ -313,34 +313,30 @@
       <div class="card">
         <div class="card-body p-0">
           <div class="table-wrap">
-            <table class="data-table">
+            <table class="data-table" style="font-size:0.81rem;">
               <thead>
                 <tr>
                   <th>مسؤول المبيعات</th>
-                  <th class="num">الفواتير</th>
-                  <th class="num">صافي المبيعات</th>
+                  <th class="num">فواتير</th>
+                  <th class="num">صافي البيع</th>
                   <th class="num">المحصل</th>
                   <th class="num">المتبقي</th>
-                  <th class="num">متأخر +30</th>
-                  <th class="num">التحصيل %</th>
-                  <th class="num">متوسط الفاتورة</th>
-                  <th class="num">العملاء (نشط)</th>
-                  <th class="num">العروض (تحويل مباشر)</th>
+                  <th class="num">تحصيل %</th>
+                  <th class="num">عملاء (نشط)</th>
+                  <th class="num">عروض (تحويل)</th>
                   <th class="center">إجراءات</th>
                 </tr>
               </thead>
               <tbody>
-                ${an.reps.length === 0 ? '<tr><td colspan="11" class="empty-state">لا توجد بيانات مناديب في الفترة المحددة.</td></tr>' :
+                ${an.reps.length === 0 ? '<tr><td colspan="9" class="empty-state">لا توجد بيانات مناديب في الفترة المحددة.</td></tr>' :
                   an.reps.map(r => `
                     <tr>
-                      <td class="fw-700 text-navy">${U().esc(r.name)}</td>
-                      <td class="num">${r.invCount}${r.returnCount ? ` <span class="fs-xs text-muted">(${r.returnCount} مرتجع)</span>` : ''}</td>
+                      <td class="fw-700 text-navy">${U().esc(r.name)}<div class="fs-xs text-muted">متوسط: ${U().fmtNum(r.avgInvoice)}</div></td>
+                      <td class="num">${r.invCount}${r.returnCount ? `<div class="fs-xs text-muted">${r.returnCount} مرتجع</div>` : ''}</td>
                       <td class="num fw-700">${U().fmtNum(r.netSales)}</td>
                       <td class="num text-success">${U().fmtNum(r.totalPaid)}</td>
-                      <td class="num ${r.totalRemaining > 0 ? 'text-danger fw-600' : 'text-muted'}">${U().fmtNum(r.totalRemaining)}</td>
-                      <td class="num ${r.overdueAmount > 0 ? 'text-danger' : 'text-muted'}">${r.overdueAmount ? U().fmtNum(r.overdueAmount) : '-'}</td>
+                      <td class="num ${r.totalRemaining > 0 ? 'text-danger fw-600' : 'text-muted'}">${U().fmtNum(r.totalRemaining)}${r.overdueAmount > 0 ? `<div class="fs-xs text-danger">متأخر: ${U().fmtNum(r.overdueAmount)}</div>` : ''}</td>
                       <td class="num fw-600">${U().fmtPct(r.collectionRate)}${r.isOverpaid ? ' ⚠' : ''}</td>
-                      <td class="num">${U().fmtNum(r.avgInvoice)}</td>
                       <td class="num">${r.uniqueClients} <span class="fs-xs text-success">(${r.activeClientsRep})</span></td>
                       <td class="num">${r.quoteCount} <span class="fs-xs text-teal">(${U().fmtPct(r.quoteConvPct, 0)})</span></td>
                       <td class="center">
@@ -355,14 +351,12 @@
               ${an.reps.length ? `
                 <tfoot>
                   <tr>
-                    <td>الإجمالي (${an.reps.length} مندوب)</td>
+                    <td>الإجمالي (${an.reps.length})</td>
                     <td class="num">${sm.invoiceCount}</td>
                     <td class="num">${U().fmtMoney(sm.netSales, cur)}</td>
                     <td class="num text-success">${U().fmtNum(sm.totalPaid)}</td>
                     <td class="num text-danger">${U().fmtNum(sm.totalRemaining)}</td>
-                    <td class="num text-danger">${U().fmtNum(sm.overdueAmount)}</td>
                     <td class="num">${U().fmtPct(sm.collectionRate)}</td>
-                    <td class="num">${U().fmtNum(sm.avgInvoice)}</td>
                     <td class="num">${sm.uniqueClients}</td>
                     <td class="num">${sm.quoteCount} (${U().fmtPct(sm.qtDirectConvRate, 0)})</td>
                     <td></td>
