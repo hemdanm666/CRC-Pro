@@ -1,0 +1,1177 @@
+/* ============================================================================
+   CRC Pro - Upgraded Sales, Reps, Quotes, Smart Merge Hub, Audit & CSV Import
+   ============================================================================ */
+
+(function (global) {
+  'use strict';
+
+  const U = () => global.CrcUtils;
+  const R = () => global.CrcRepEngine;
+  const C = () => global.CrcCharts;
+  const P = () => global.CrcPrint;
+
+  function statusBadge(st) {
+    if (st === 'paid') return '<span class="badge badge-success">مدفوعة</span>';
+    if (st === 'overpaid') return '<span class="badge badge-info">دفع زائد</span>';
+    if (st === 'return') return '<span class="badge badge-muted">مرتجع / دائن</span>';
+    if (st === 'partial') return '<span class="badge badge-warning">جزئية</span>';
+    return '<span class="badge badge-danger">غير مدفوعة</span>';
+  }
+
+  function execBadge(q) {
+    if (q.execCode === 'direct_same_rep') {
+      return `<span class="badge badge-success">✓ مباشر (نفس المندوب)</span>${q.daysToConvert !== null ? `<div class="fs-xs text-muted">${q.daysToConvert} يوم</div>` : ''}`;
+    }
+    if (q.execCode === 'cross_rep_executed') {
+      return `<span class="badge badge-warning">⇄ نفذ عبر مندوب آخر</span><div class="fs-xs text-muted">${U().esc(q.execReps.join('، '))}</div>`;
+    }
+    if (q.execCode === 'existing_client') return '<span class="badge badge-info">عميل سابق</span>';
+    if (q.execCode === 'csv_converted') return '<span class="badge badge-teal">✓ محول (CSV)</span>';
+    return '<span class="badge badge-muted">غير منفذ</span>';
+  }
+
+  function matchesPeriod(item, f) {
+    if (f.periodMode === 'all') return true;
+    const d = item.date || '';
+    if (!d) return false;
+    if (f.periodMode === 'day') return !f.day || d === f.day;
+    if (f.periodMode === 'month') return !f.month || d.startsWith(f.month);
+    if (f.periodMode === 'year') return !f.year || d.startsWith(f.year);
+    if (f.periodMode === 'custom') {
+      if (f.from && d < f.from) return false;
+      if (f.to && d > f.to) return false;
+      return true;
+    }
+    return true;
+  }
+
+  function matchesReps(rawRep, selectedReps) {
+    if (!selectedReps || !selectedReps.length) return true;
+    const selKeys = new Set(selectedReps.map(r => U().repExactKey(r)));
+    return selKeys.has(U().repExactKey(rawRep));
+  }
+
+  function getFiltered(state, ui) {
+    const f = ui.salesFilters;
+    const invs = state.sales.invoices.filter(i => matchesPeriod(i, f) && matchesReps(i.rep, f.reps));
+    const qts = state.sales.quotations.filter(q => matchesPeriod(q, f) && matchesReps(q.rep, f.reps));
+    return { invs, qts };
+  }
+
+  function getPeriodLabel(f) {
+    if (f.periodMode === 'all') return 'كل الفترات';
+    if (f.periodMode === 'day') return `يوم ${f.day || '-'}`;
+    if (f.periodMode === 'month') return `شهر ${f.month || '-'}`;
+    if (f.periodMode === 'year') return `سنة ${f.year || '-'}`;
+    if (f.periodMode === 'custom') return `${f.from || '...'} إلى ${f.to || '...'}`;
+    return 'كل الفترات';
+  }
+
+  // ---------- Build Printable Sales Sheet (called from Topbar Print OR Per-Rep Print!) ----------
+  function openSalesPrint(ctx, overrideReps = null, forcedView = null) {
+    const state = ctx.getState();
+    const ui = ctx.ui;
+    const cur = state.company.currency || 'ر.س';
+    const selectedReps = overrideReps !== null ? overrideReps : [...(ui.salesFilters.reps || [])];
+    const f = ui.salesFilters;
+    const invs = state.sales.invoices.filter(i => matchesPeriod(i, f) && matchesReps(i.rep, selectedReps));
+    const qts = state.sales.quotations.filter(q => matchesPeriod(q, f) && matchesReps(q.rep, selectedReps));
+    const an = R().computeFullAnalytics(state.sales, invs, qts);
+    const sm = an.summary;
+    const view = forcedView || ui.view;
+    const periodLabel = getPeriodLabel(f);
+
+    let reportTitle = 'تقرير المبيعات التفصيلي';
+    let bodyHtml = '';
+    let defaultOrientation = 'portrait';
+
+    const kpis = [
+      { label: 'صافي المبيعات', value: U().fmtMoney(sm.netSales, cur), color: '#0B253C' },
+      { label: 'إجمالي المحصل', value: U().fmtMoney(sm.totalPaid, cur), color: '#0B7A4D' },
+      { label: 'المتبقي (الذمم)', value: U().fmtMoney(sm.totalRemaining, cur), color: '#B83232' },
+      { label: 'نسبة التحصيل', value: U().fmtPct(sm.collectionRate) },
+      { label: 'عدد الفواتير', value: U().fmtInt(sm.invoiceCount) }
+    ];
+
+    if (view === 'sales-reps') {
+      reportTitle = 'تقرير أداء مسؤولي المبيعات';
+      defaultOrientation = 'landscape';
+      bodyHtml = `<table>
+        <thead><tr><th>المندوب</th><th class="num">الفواتير</th><th class="num">إجمالي البيع</th><th class="num">المرتجعات</th><th class="num">صافي المبيعات</th><th class="num">المحصل</th><th class="num">المتبقي</th><th class="num">التحصيل%</th><th class="num">العملاء</th><th class="num">العروض</th><th class="num">تحويل العروض%</th></tr></thead>
+        <tbody>${an.reps.map(r => `<tr>
+          <td class="fw-700">${U().esc(r.name)}</td>
+          <td class="num">${r.invCount}</td>
+          <td class="num">${U().fmtNum(r.grossSales)}</td>
+          <td class="num">${r.returns ? U().fmtNum(r.returns) : '-'}</td>
+          <td class="num fw-700">${U().fmtNum(r.netSales)}</td>
+          <td class="num">${U().fmtNum(r.totalPaid)}</td>
+          <td class="num">${U().fmtNum(r.totalRemaining)}</td>
+          <td class="num">${r.collectionRate}%</td>
+          <td class="num">${r.uniqueClients}</td>
+          <td class="num">${r.quoteCount}</td>
+          <td class="num">${r.quoteConvPct}%</td>
+        </tr>`).join('')}</tbody>
+        <tfoot><tr>
+          <td>الإجمالي</td><td class="num">${sm.invoiceCount}</td><td class="num">${U().fmtNum(sm.grossSales)}</td>
+          <td class="num">${U().fmtNum(sm.returnsTotal)}</td><td class="num">${U().fmtNum(sm.netSales)}</td>
+          <td class="num">${U().fmtNum(sm.totalPaid)}</td><td class="num">${U().fmtNum(sm.totalRemaining)}</td>
+          <td class="num">${sm.collectionRate}%</td><td class="num">${sm.uniqueClients}</td>
+          <td class="num">${sm.quoteCount}</td><td class="num">${sm.qtDirectConvRate}%</td>
+        </tr></tfoot>
+      </table>`;
+    } else if (view === 'sales-quotes') {
+      reportTitle = 'تقرير عروض الأسعار ومعدل التحويل';
+      defaultOrientation = 'landscape';
+      kpis.splice(0, kpis.length,
+        { label: 'عدد العروض', value: U().fmtInt(sm.quoteCount) },
+        { label: 'إجمالي قيمة العروض', value: U().fmtMoney(sm.quoteValue, cur) },
+        { label: 'تحويل مباشر (نفس المندوب)', value: `${sm.qtSameRepCount} (${U().fmtPct(sm.qtDirectConvRate)})`, color: '#0B7A4D' },
+        { label: 'عبر مندوب آخر', value: U().fmtInt(sm.qtCrossRepCount), color: '#B26A0E' },
+        { label: 'تحويل بالقيمة %', value: U().fmtPct(sm.qtValueConvRate), color: '#0C7C74' }
+      );
+      bodyHtml = `<table>
+        <thead><tr><th>رقم العرض</th><th>التاريخ</th><th>العميل</th><th>المندوب</th><th class="num">القيمة</th><th>حالة التنفيذ</th></tr></thead>
+        <tbody>${an.evaluatedQuotes.map(q => `<tr>
+          <td>${U().esc(q.quoteNo)}</td><td class="num" style="text-align:right;">${U().esc(q.date)}</td>
+          <td>${U().esc(q.client)}</td><td>${U().esc(q.rep)}</td>
+          <td class="num">${U().fmtNum(q.total)}</td>
+          <td>${q.execCode === 'direct_same_rep' ? 'مباشر (نفس المندوب)' : q.execCode === 'cross_rep_executed' ? `عبر ${q.execReps.join('، ')}` : q.execCode === 'existing_client' ? 'عميل سابق' : q.execCode === 'csv_converted' ? 'محول (CSV)' : 'غير منفذ'}</td>
+        </tr>`).join('')}</tbody>
+      </table>`;
+    } else if (view === 'sales-balances') {
+      reportTitle = 'تقرير أرصدة العملاء وأعمار الديون';
+      defaultOrientation = 'landscape';
+      bodyHtml = `<table>
+        <thead><tr><th>العميل</th><th>المندوب</th><th class="num">الفواتير</th><th class="num">صافي البيع</th><th class="num">المحصل</th><th class="num">المتبقي</th><th class="num">0-30</th><th class="num">31-60</th><th class="num">61-90</th><th class="num">+90</th></tr></thead>
+        <tbody>${an.clients.map(c => `<tr>
+          <td class="fw-700">${U().esc(c.client)}</td><td>${U().esc(c.rep)}</td><td class="num">${c.invCount}</td>
+          <td class="num">${U().fmtNum(c.netSales)}</td><td class="num">${U().fmtNum(c.paid)}</td><td class="num fw-700">${U().fmtNum(c.remaining)}</td>
+          <td class="num">${U().fmtNum(c.b0)}</td><td class="num">${U().fmtNum(c.b30)}</td><td class="num">${U().fmtNum(c.b60)}</td><td class="num">${U().fmtNum(c.b90)}</td>
+        </tr>`).join('')}</tbody>
+        <tfoot><tr>
+          <td colspan="3">الإجمالي</td><td class="num">${U().fmtNum(sm.netSales)}</td><td class="num">${U().fmtNum(sm.totalPaid)}</td>
+          <td class="num">${U().fmtNum(sm.totalRemaining)}</td><td class="num">${U().fmtNum(sm.aging.b0)}</td>
+          <td class="num">${U().fmtNum(sm.aging.b30)}</td><td class="num">${U().fmtNum(sm.aging.b60)}</td><td class="num">${U().fmtNum(sm.aging.b90)}</td>
+        </tr></tfoot>
+      </table>`;
+    } else {
+      // Detailed Invoices table (used for Dashboard, Invoices, and Per-Rep Print!)
+      reportTitle = selectedReps.length === 1 ? 'كشف مبيعات وتحصيلات مندوب مبيعات' : 'كشف فواتير المبيعات التفصيلي';
+      bodyHtml = `<table>
+        <thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>العميل</th>${selectedReps.length !== 1 ? '<th>المندوب</th>' : ''}<th class="num">الإجمالي</th><th class="num">المحصل</th><th class="num">المتبقي</th><th>الحالة</th></tr></thead>
+        <tbody>${invs.length === 0 ? '<tr><td colspan="8" style="text-align:center;padding:18px;">لا توجد فواتير في هذه الفترة.</td></tr>' :
+          [...invs].sort((a, b) => a.date.localeCompare(b.date)).map(i => `<tr>
+            <td>${U().esc(i.invoiceNo)}</td>
+            <td class="num" style="text-align:right;">${U().esc(i.date)}</td>
+            <td>${U().esc(i.client)}</td>
+            ${selectedReps.length !== 1 ? `<td>${U().esc(i.rep)}</td>` : ''}
+            <td class="num">${U().fmtNum(i.total)}</td>
+            <td class="num">${U().fmtNum(i.paid)}</td>
+            <td class="num fw-700">${U().fmtNum(i.remaining)}</td>
+            <td>${i.total < 0 ? 'مرتجع' : i.remaining <= 0.01 ? 'مدفوعة' : i.paid > 0.01 ? 'جزئية' : 'غير مدفوعة'}</td>
+          </tr>`).join('')}</tbody>
+        <tfoot><tr>
+          <td colspan="${selectedReps.length !== 1 ? 4 : 3}">الإجمالي (${sm.invoiceCount} فاتورة)</td>
+          <td class="num">${U().fmtNum(sm.netSales)}</td>
+          <td class="num">${U().fmtNum(sm.totalPaid)}</td>
+          <td class="num">${U().fmtNum(sm.totalRemaining)}</td>
+          <td>${U().fmtPct(sm.collectionRate)}</td>
+        </tr></tfoot>
+      </table>`;
+    }
+
+    P().openPrintPreview({
+      state,
+      reportTitle,
+      periodLabel,
+      selectedReps,
+      kpis,
+      bodyHtml,
+      defaultOrientation,
+      onStyleChange: () => ctx.save(),
+      openModalFn: ctx.openModal,
+      closeModalFn: ctx.closeModal
+    });
+  }
+
+  // ---------- 1. SALES DASHBOARD ----------
+  function renderSalesDash(container, ctx) {
+    const state = ctx.getState();
+    const cur = state.company.currency || 'ر.س';
+    const { invs, qts } = getFiltered(state, ctx.ui);
+    const an = R().computeFullAnalytics(state.sales, invs, qts);
+    const sm = an.summary;
+    const audit = R().auditSalesData(state.sales);
+
+    container.innerHTML = `
+      ${audit.dupReps.totalSuggestions > 0 ? `
+        <div class="alert alert-warning flex-between flex-wrap gap-8">
+          <div>
+            <strong>✦ تم اكتشاف ${audit.dupReps.totalSuggestions} مجموعات أسماء مناديب مكررة أو متشابهة!</strong>
+            (${audit.dupReps.exactClusters.length} تطابق إملائي مؤكد • ${audit.dupReps.fuzzyClusters.length} تشابه تقريبي).
+            دمجها يضمن دقة 100% في تقارير المناديب والطباعة.
+          </div>
+          <button type="button" class="btn btn-gold btn-sm" data-goto="sales-merge">فتح مركز دمج الأسماء الذكي ←</button>
+        </div>
+      ` : ''}
+
+      <div class="kpi-grid">
+        <div class="kpi-card accent-navy">
+          <div class="kpi-label">صافي المبيعات</div>
+          <div class="kpi-value">${U().fmtMoney(sm.netSales, cur)}</div>
+          <div class="kpi-sub"><span>إجمالي: ${U().fmtNum(sm.grossSales)}</span><span class="text-danger">مرتجع: ${U().fmtNum(sm.returnsTotal)}</span></div>
+        </div>
+        <div class="kpi-card accent-emerald">
+          <div class="kpi-label">إجمالي المحصل</div>
+          <div class="kpi-value text-success">${U().fmtMoney(sm.totalPaid, cur)}</div>
+          <div class="kpi-sub"><span>نسبة التحصيل</span><span class="num fw-700">${U().fmtPct(sm.collectionRate)}</span></div>
+        </div>
+        <div class="kpi-card accent-crimson">
+          <div class="kpi-label">المتبقي (الذمم المدينة)</div>
+          <div class="kpi-value text-danger">${U().fmtMoney(sm.totalRemaining, cur)}</div>
+          <div class="kpi-sub"><span>متأخر (+30 يوم):</span><span class="num">${U().fmtNum(sm.overdueAmount)}</span></div>
+        </div>
+        <div class="kpi-card accent-teal">
+          <div class="kpi-label">الفواتير والعملاء</div>
+          <div class="kpi-value">${U().fmtInt(sm.invoiceCount)} <span class="fs-xs text-muted">فاتورة</span></div>
+          <div class="kpi-sub"><span>${sm.uniqueClients} عميل</span><span>متوسط: ${U().fmtNum(sm.avgInvoice)}</span></div>
+        </div>
+        <div class="kpi-card accent-gold">
+          <div class="kpi-label">تحويل عروض الأسعار</div>
+          <div class="kpi-value">${U().fmtPct(sm.qtDirectConvRate)}</div>
+          <div class="kpi-sub"><span>${sm.quoteCount} عرض</span><span>بالقيمة: ${U().fmtPct(sm.qtValueConvRate)}</span></div>
+        </div>
+      </div>
+
+      <div class="grid-main-side">
+        <div class="card">
+          <div class="card-header">
+            <div><div class="card-title">تطور المبيعات والتحصيل وعروض الأسعار شهريًا</div><div class="card-subtitle">آخر 12 شهرًا من الفواتير والعروض المفلترة</div></div>
+          </div>
+          <div class="card-body">${C().renderMonthlyChart(an.monthlyTrend)}</div>
+        </div>
+        <div class="card">
+          <div class="card-header"><div class="card-title">توزيع التحصيل وأعمار المديونيات</div></div>
+          <div class="card-body">
+            ${C().renderDonut([
+              { label: 'المحصل', value: Math.max(0, sm.totalPaid), color: '#0C7C74' },
+              { label: 'جاري (0-30 يوم)', value: sm.aging.b0, color: '#D4AE5F' },
+              { label: 'متأخر (31-60)', value: sm.aging.b30, color: '#D97706' },
+              { label: 'متأخر (+60 يوم)', value: sm.aging.b60 + sm.aging.b90, color: '#B83232' }
+            ], 'المبيعات')}
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-main-side">
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">أداء أعلى مسؤولي المبيعات</div>
+            <button type="button" class="btn btn-secondary btn-sm" data-goto="sales-reps">عرض التقرير الكامل ←</button>
+          </div>
+          <div class="card-body">${C().renderRepBars(an.reps, cur)}</div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">ملخص دقة البيانات والعمليات</div>
+            <button type="button" class="btn btn-secondary btn-sm" data-goto="sales-audit">فتح المدقق</button>
+          </div>
+          <div class="card-body fs-sm">
+            <div class="flex-between mb-12"><span>فواتير مدفوعة بالكامل</span><span class="badge badge-success">${sm.paidCount}</span></div>
+            <div class="flex-between mb-12"><span>فواتير مدفوعة جزئيًا</span><span class="badge badge-warning">${sm.partialCount}</span></div>
+            <div class="flex-between mb-12"><span>فواتير غير مدفوعة</span><span class="badge badge-danger">${sm.unpaidCount}</span></div>
+            <div class="flex-between mb-12"><span>فواتير متأخرة (+30 يوم)</span><span class="badge badge-danger">${sm.overdueCount}</span></div>
+            <div class="flex-between mb-12"><span>إشعارات دائنة / مرتجعات</span><span class="badge badge-muted">${sm.returnCount}</span></div>
+            <div class="flex-between"><span>ملاحظات جودة البيانات</span><span class="badge ${audit.isClean ? 'badge-success' : 'badge-warning'}">${audit.isClean ? '✓ نظيفة 100%' : `${audit.issuesCount} ملاحظة`}</span></div>
+          </div>
+        </div>
+      </div>
+    `;
+    container.querySelectorAll('[data-goto]').forEach(b => b.addEventListener('click', () => ctx.navigate(b.dataset.goto)));
+  }
+
+  // ---------- 2. SALES REPS ANALYTICS ----------
+  function renderSalesReps(container, ctx) {
+    const state = ctx.getState();
+    const cur = state.company.currency || 'ر.س';
+    const { invs, qts } = getFiltered(state, ctx.ui);
+    const an = R().computeFullAnalytics(state.sales, invs, qts);
+    const sm = an.summary;
+
+    container.innerHTML = `
+      <div class="toolbar">
+        <div class="toolbar-group">
+          <span class="form-hint">اضغط زر <strong>طباعة</strong> بجانب أي مندوب لطباعة تقريره باسمه كبيرًا ومزيّنًا في منتصف أعلى الصفحة!</span>
+        </div>
+        <div class="toolbar-group">
+          <button type="button" class="btn btn-gold btn-sm" data-goto="sales-merge">✦ دمج أسماء المناديب</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-reps-csv">تصدير Excel (CSV)</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-reps-print">طباعة / PDF</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-body p-0">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>مسؤول المبيعات</th>
+                  <th class="num">الفواتير</th>
+                  <th class="num">صافي المبيعات</th>
+                  <th class="num">المحصل</th>
+                  <th class="num">المتبقي</th>
+                  <th class="num">متأخر +30</th>
+                  <th class="num">التحصيل %</th>
+                  <th class="num">متوسط الفاتورة</th>
+                  <th class="num">العملاء (نشط)</th>
+                  <th class="num">العروض (تحويل مباشر)</th>
+                  <th class="center">إجراءات</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${an.reps.length === 0 ? '<tr><td colspan="11" class="empty-state">لا توجد بيانات مناديب في الفترة المحددة.</td></tr>' :
+                  an.reps.map(r => `
+                    <tr>
+                      <td class="fw-700 text-navy">${U().esc(r.name)}</td>
+                      <td class="num">${r.invCount}${r.returnCount ? ` <span class="fs-xs text-muted">(${r.returnCount} مرتجع)</span>` : ''}</td>
+                      <td class="num fw-700">${U().fmtNum(r.netSales)}</td>
+                      <td class="num text-success">${U().fmtNum(r.totalPaid)}</td>
+                      <td class="num ${r.totalRemaining > 0 ? 'text-danger fw-600' : 'text-muted'}">${U().fmtNum(r.totalRemaining)}</td>
+                      <td class="num ${r.overdueAmount > 0 ? 'text-danger' : 'text-muted'}">${r.overdueAmount ? U().fmtNum(r.overdueAmount) : '-'}</td>
+                      <td class="num fw-600">${U().fmtPct(r.collectionRate)}${r.isOverpaid ? ' ⚠' : ''}</td>
+                      <td class="num">${U().fmtNum(r.avgInvoice)}</td>
+                      <td class="num">${r.uniqueClients} <span class="fs-xs text-success">(${r.activeClientsRep})</span></td>
+                      <td class="num">${r.quoteCount} <span class="fs-xs text-teal">(${U().fmtPct(r.quoteConvPct, 0)})</span></td>
+                      <td class="center">
+                        <div class="action-btns">
+                          <button type="button" class="btn btn-primary btn-xs" data-print-one-rep="${U().esc(r.name)}" title="طباعة تقرير هذا المندوب باسمه مزينًا">طباعة</button>
+                          <button type="button" class="btn btn-secondary btn-xs" data-filter-one-rep="${U().esc(r.name)}" title="فلترة كل النظام على هذا المندوب">فلترة</button>
+                        </div>
+                      </td>
+                    </tr>
+                  `).join('')}
+              </tbody>
+              ${an.reps.length ? `
+                <tfoot>
+                  <tr>
+                    <td>الإجمالي (${an.reps.length} مندوب)</td>
+                    <td class="num">${sm.invoiceCount}</td>
+                    <td class="num">${U().fmtMoney(sm.netSales, cur)}</td>
+                    <td class="num text-success">${U().fmtNum(sm.totalPaid)}</td>
+                    <td class="num text-danger">${U().fmtNum(sm.totalRemaining)}</td>
+                    <td class="num text-danger">${U().fmtNum(sm.overdueAmount)}</td>
+                    <td class="num">${U().fmtPct(sm.collectionRate)}</td>
+                    <td class="num">${U().fmtNum(sm.avgInvoice)}</td>
+                    <td class="num">${sm.uniqueClients}</td>
+                    <td class="num">${sm.quoteCount} (${U().fmtPct(sm.qtDirectConvRate, 0)})</td>
+                    <td></td>
+                  </tr>
+                </tfoot>
+              ` : ''}
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+
+    container.querySelectorAll('[data-goto]').forEach(b => b.addEventListener('click', () => ctx.navigate(b.dataset.goto)));
+    container.querySelector('#btn-reps-print').addEventListener('click', () => openSalesPrint(ctx, null, 'sales-reps'));
+    container.querySelector('#btn-reps-csv').addEventListener('click', () => {
+      U().exportCSV(`reps-report-${U().todayISO()}.csv`,
+        ['المندوب', 'الفواتير', 'إجمالي البيع', 'المرتجعات', 'صافي المبيعات', 'المحصل', 'المتبقي', 'متأخر +30', 'نسبة التحصيل %', 'متوسط الفاتورة', 'العملاء', 'نشط مع المندوب', 'العروض', 'تحويل مباشر %', 'تحويل بالقيمة %'],
+        an.reps.map(r => [r.name, r.invCount, r.grossSales, r.returns, r.netSales, r.totalPaid, r.totalRemaining, r.overdueAmount, r.collectionRate, r.avgInvoice, r.uniqueClients, r.activeClientsRep, r.quoteCount, r.quoteConvPct, r.quoteValueConvPct])
+      );
+      ctx.toast('تم تصدير تقرير المناديب بصيغة CSV المتوافقة مع Excel', 'success');
+    });
+    container.querySelectorAll('[data-print-one-rep]').forEach(b => b.addEventListener('click', () => {
+      openSalesPrint(ctx, [b.dataset.printOneRep], 'sales-invoices');
+    }));
+    container.querySelectorAll('[data-filter-one-rep]').forEach(b => b.addEventListener('click', () => {
+      ctx.ui.salesFilters.reps = [b.dataset.filterOneRep];
+      ctx.toast(`تمت فلترة التقارير على: ${b.dataset.filterOneRep}`, 'success');
+      ctx.render();
+    }));
+  }
+
+  // ---------- 3. SMART SALES REP MERGE HUB (THE STAR FEATURE!) ----------
+  function renderSalesMerge(container, ctx) {
+    const state = ctx.getState();
+    const threshold = ctx.ui.fuzzyThreshold || 0.76;
+    const clusters = R().detectDuplicateClusters(state.sales, threshold);
+    const variants = R().getRawRepVariants(state.sales);
+    const aliases = Object.entries(state.sales.repAliases || {});
+    const history = state.sales.mergeHistory || [];
+
+    const renderCluster = (cl) => `
+      <div class="merge-cluster ${cl.kind}" data-cluster-id="${U().esc(cl.id)}">
+        <div class="flex-between flex-wrap gap-8">
+          <div class="flex-center flex-wrap gap-6">
+            <span class="badge ${cl.kind === 'exact' ? 'badge-success' : 'badge-gold'}">
+              ${cl.kind === 'exact' ? '✓ تطابق إملائي مؤكد 100%' : `≈ تشابه ذكي ${cl.similarity}%`}
+            </span>
+            <span class="fs-xs text-muted">${cl.members.length} أسماء • إجمالي ${cl.totalRecords} سجل</span>
+          </div>
+        </div>
+        <div class="merge-variants">
+          ${cl.members.map(m => `
+            <button type="button" class="variant-chip ${m.name === cl.suggestedTarget ? 'chosen' : ''}" data-pick-target="${U().esc(cl.id)}" data-val="${U().esc(m.name)}">
+              <span>${U().esc(m.name)}</span>
+              <small>(${m.invCount} ف / ${m.quoteCount} ع)</small>
+            </button>
+          `).join('')}
+        </div>
+        <div class="flex-center flex-wrap gap-8">
+          <input type="text" class="form-control input-sm cl-target-inp" data-cl="${U().esc(cl.id)}" value="${U().esc(cl.suggestedTarget)}" placeholder="الاسم الموحد..." style="max-width:260px;" />
+          <button type="button" class="btn btn-primary btn-sm" data-merge-cluster="${U().esc(cl.id)}">دمج وحفظ القاعدة</button>
+        </div>
+      </div>
+    `;
+
+    container.innerHTML = `
+      <div class="kpi-grid">
+        <div class="kpi-card accent-navy"><div class="kpi-label">الأسماء المكتوبة حاليًا (خام)</div><div class="kpi-value">${variants.length}</div><div class="kpi-sub"><span>قبل التوحيد</span></div></div>
+        <div class="kpi-card accent-emerald"><div class="kpi-label">تطابقات إملائية مؤكدة</div><div class="kpi-value text-success">${clusters.exactClusters.length}</div><div class="kpi-sub"><span>همزات/تاء مربوطة/مسافات</span></div></div>
+        <div class="kpi-card accent-gold"><div class="kpi-label">تشابهات ذكية مقترحة</div><div class="kpi-value">${clusters.fuzzyClusters.length}</div><div class="kpi-sub"><span>حساسية: ${Math.round(threshold * 100)}%</span></div></div>
+        <div class="kpi-card accent-teal"><div class="kpi-label">قواعد دمج دائمة (Aliases)</div><div class="kpi-value text-teal">${aliases.length}</div><div class="kpi-sub"><span>تُطبق تلقائيًا عند الاستيراد</span></div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">✦ الاكتشاف التلقائي للأسماء المكررة والمتشابهة</div>
+            <div class="card-subtitle">يعالج تلقائيًا اختلاف الهمزات (أ/إ/آ/ا)، التاء المربوطة (ة/ه)، الألف المقصورة (ى/ي)، التشكيل، الكشيدة (ـ)، الألقاب (م./أ.)، والأخطاء الإملائية البسيطة</div>
+          </div>
+          <div class="toolbar-group">
+            <label class="fs-xs text-secondary">حساسية التشابه:</label>
+            <select id="fuzzy-threshold-sel" class="form-control input-sm" style="width:92px;">
+              <option value="0.68" ${threshold === 0.68 ? 'selected' : ''}>68%</option>
+              <option value="0.76" ${threshold === 0.76 ? 'selected' : ''}>76%</option>
+              <option value="0.82" ${threshold === 0.82 ? 'selected' : ''}>82%</option>
+              <option value="0.90" ${threshold === 0.90 ? 'selected' : ''}>90%</option>
+            </select>
+            ${clusters.exactClusters.length ? `<button type="button" class="btn btn-primary btn-sm" id="btn-merge-all-exact">دمج كل التطابقات المؤكدة (${clusters.exactClusters.length})</button>` : ''}
+          </div>
+        </div>
+        <div class="card-body">
+          ${clusters.exactClusters.length === 0 && clusters.fuzzyClusters.length === 0
+            ? '<div class="alert alert-success" style="margin:0;"><span>✓</span><div><strong>ممتاز!</strong> لا توجد أسماء مناديب مكررة أو متشابهة عند هذه الحساسية. جميع التقارير موحدة بدقة.</div></div>'
+            : `${clusters.exactClusters.map(renderCluster).join('')}${clusters.fuzzyClusters.map(renderCluster).join('')}`}
+        </div>
+      </div>
+
+      <div class="grid-main-side">
+        <div class="card">
+          <div class="card-header"><div class="card-title">دمج يدوي مخصص (اختر أي أسماء لدمجها)</div></div>
+          <div class="card-body">
+            <input type="search" id="mm-search" class="form-control input-sm mb-12" placeholder="ابحث في أسماء المناديب..." />
+            <div id="mm-list" style="max-height:240px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;padding:8px;background:var(--bg-muted);display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px;">
+              ${variants.map(v => `
+                <label style="display:flex;align-items:center;gap:6px;padding:6px 8px;background:#fff;border:1px solid var(--border);border-radius:6px;cursor:pointer;font-size:0.82rem;">
+                  <input type="checkbox" class="mm-chk" value="${U().esc(v.name)}" style="accent-color:var(--teal);" />
+                  <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;">${U().esc(v.name)}</span>
+                  <span class="fs-xs text-muted">${v.invCount}/${v.quoteCount}</span>
+                </label>
+              `).join('')}
+            </div>
+            <div class="flex-center flex-wrap gap-8 mt-12">
+              <input type="text" id="mm-target" class="form-control input-sm" style="flex:1;min-width:200px;" placeholder="الاسم الموحد الجديد..." />
+              <button type="button" class="btn btn-navy btn-sm" id="mm-btn-do">تأكيد الدمج وحفظ القاعدة</button>
+            </div>
+            <div class="form-hint mt-12" id="mm-summary">اختر الأسماء المراد دمجها لمعاينة عدد الفواتير والعروض المتأثرة.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><div class="card-title">سجل عمليات الدمج والتراجع (Undo)</div></div>
+          <div class="card-body p-0">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>التفاصيل</th><th class="num">التأثير</th><th class="center">تراجع</th></tr></thead>
+                <tbody>
+                  ${history.length === 0 ? '<tr><td colspan="3" style="text-align:center;padding:22px;color:var(--text-muted);">لا توجد عمليات دمج سابقة بعد.</td></tr>' :
+                    history.slice(0, 10).map(h => `
+                      <tr>
+                        <td>
+                          <div class="fw-700 text-navy">← ${U().esc(h.targetName)}</div>
+                          <div class="fs-xs text-muted">${U().esc(h.sources.join('، '))}</div>
+                        </td>
+                        <td class="num fs-xs">${h.invUpdated} ف / ${h.qtUpdated} ع</td>
+                        <td class="center"><button type="button" class="btn btn-danger-soft btn-xs" data-undo-merge="${U().esc(h.id)}">تراجع</button></td>
+                      </tr>
+                    `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div><div class="card-title">قواعد التوحيد الدائمة المحفوظة (Auto-Alias Rules)</div><div class="card-subtitle">تُطبّق تلقائيًا عند استيراد أي ملف CSV مستقبلي لمنع عودة التكرار</div></div>
+        </div>
+        <div class="card-body p-0">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>المفتاح الموحّد (بعد التنظيف)</th><th>يتحول تلقائيًا إلى</th><th class="center">حذف</th></tr></thead>
+              <tbody>
+                ${aliases.length === 0 ? '<tr><td colspan="3" style="text-align:center;padding:18px;color:var(--text-muted);">لا توجد قواعد محفوظة بعد — يتم حفظها تلقائيًا عند تنفيذ أي دمج.</td></tr>' :
+                  aliases.map(([k, target]) => `
+                    <tr>
+                      <td><span class="code-chip">${U().esc(k)}</span></td>
+                      <td class="fw-700 text-teal">${U().esc(target)}</td>
+                      <td class="center"><button type="button" class="btn btn-ghost btn-xs" data-del-alias="${U().esc(k)}">حذف</button></td>
+                    </tr>
+                  `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // Bindings
+    container.querySelector('#fuzzy-threshold-sel').addEventListener('change', e => {
+      ctx.ui.fuzzyThreshold = Number(e.target.value);
+      ctx.render();
+    });
+
+    const allClusters = [...clusters.exactClusters, ...clusters.fuzzyClusters];
+    const clusterById = new Map(allClusters.map(c => [c.id, c]));
+
+    container.querySelectorAll('[data-pick-target]').forEach(btn => btn.addEventListener('click', () => {
+      const cid = btn.dataset.pickTarget;
+      const inp = container.querySelector(`.cl-target-inp[data-cl="${CSS.escape(cid)}"]`);
+      if (inp) inp.value = btn.dataset.val;
+      container.querySelectorAll(`[data-pick-target="${CSS.escape(cid)}"]`).forEach(x => x.classList.toggle('chosen', x === btn));
+    }));
+
+    container.querySelectorAll('[data-merge-cluster]').forEach(btn => btn.addEventListener('click', () => {
+      const cl = clusterById.get(btn.dataset.mergeCluster);
+      if (!cl) return;
+      const inp = container.querySelector(`.cl-target-inp[data-cl="${CSS.escape(cl.id)}"]`);
+      const target = inp ? inp.value.trim() : cl.suggestedTarget;
+      try {
+        const log = R().mergeReps(state.sales, cl.members.map(m => m.name), target, { saveAlias: true, reason: cl.kind });
+        ctx.save();
+        ctx.toast(`تم الدمج إلى «${log.targetName}» (تحديث ${log.invUpdated} فاتورة و${log.qtUpdated} عرض سعر + حفظ القاعدة الدائمة)`, 'success');
+        ctx.render();
+      } catch (err) { ctx.toast(err.message, 'error'); }
+    }));
+
+    const mergeAllBtn = container.querySelector('#btn-merge-all-exact');
+    if (mergeAllBtn) mergeAllBtn.addEventListener('click', () => {
+      const res = R().mergeAllExactDuplicates(state.sales);
+      ctx.save();
+      ctx.toast(`تم دمج ${res.mergedGroups} مجموعات إملائية مؤكدة (${res.totalInv} فاتورة / ${res.totalQt} عرض)`, 'success');
+      ctx.render();
+    });
+
+    // Manual merge preview
+    const mmSearch = container.querySelector('#mm-search');
+    const mmTarget = container.querySelector('#mm-target');
+    const mmSummary = container.querySelector('#mm-summary');
+    const updateMm = () => {
+      const checked = Array.from(container.querySelectorAll('.mm-chk:checked')).map(x => x.value);
+      if (!checked.length) { mmSummary.textContent = 'اختر الأسماء المراد دمجها لمعاينة عدد الفواتير والعروض المتأثرة.'; return; }
+      if (!mmTarget.value.trim()) mmTarget.value = checked[0];
+      const set = new Set(checked);
+      const totInv = variants.filter(v => set.has(v.name)).reduce((s, v) => s + v.invCount, 0);
+      const totQt = variants.filter(v => set.has(v.name)).reduce((s, v) => s + v.quoteCount, 0);
+      mmSummary.innerHTML = `سيتم دمج <strong>${checked.length} أسماء</strong> بإجمالي <strong>${totInv} فاتورة</strong> و <strong>${totQt} عرض سعر</strong>.`;
+    };
+    mmSearch.addEventListener('input', () => {
+      const q = U().normalizeArabic(mmSearch.value);
+      container.querySelectorAll('#mm-list label').forEach(lbl => {
+        lbl.style.display = !q || U().normalizeArabic(lbl.textContent).includes(q) ? 'flex' : 'none';
+      });
+    });
+    container.querySelectorAll('.mm-chk').forEach(cb => cb.addEventListener('change', updateMm));
+    container.querySelector('#mm-btn-do').addEventListener('click', () => {
+      const checked = Array.from(container.querySelectorAll('.mm-chk:checked')).map(x => x.value);
+      try {
+        const log = R().mergeReps(state.sales, checked, mmTarget.value, { saveAlias: true, reason: 'manual' });
+        ctx.save();
+        ctx.toast(`تم الدمج إلى «${log.targetName}» (${log.invUpdated} فاتورة / ${log.qtUpdated} عرض)`, 'success');
+        ctx.render();
+      } catch (err) { ctx.toast(err.message, 'error'); }
+    });
+
+    container.querySelectorAll('[data-undo-merge]').forEach(b => b.addEventListener('click', () => {
+      try {
+        const log = R().undoMerge(state.sales, b.dataset.undoMerge);
+        ctx.save();
+        ctx.toast(`تم التراجع عن دمج «${log.targetName}» واستعادة الأسماء الأصلية`, 'info');
+        ctx.render();
+      } catch (err) { ctx.toast(err.message, 'error'); }
+    }));
+
+    container.querySelectorAll('[data-del-alias]').forEach(b => b.addEventListener('click', () => {
+      delete state.sales.repAliases[b.dataset.delAlias];
+      ctx.save();
+      ctx.toast('تم حذف القاعدة الدائمة', 'info');
+      ctx.render();
+    }));
+  }
+
+  // ---------- 4. QUOTATIONS & CONVERSION TRACKER ----------
+  function renderSalesQuotes(container, ctx) {
+    const state = ctx.getState();
+    const cur = state.company.currency || 'ر.س';
+    const { invs, qts } = getFiltered(state, ctx.ui);
+    const an = R().computeFullAnalytics(state.sales, invs, qts);
+    const sm = an.summary;
+
+    container.innerHTML = `
+      <div class="kpi-grid">
+        <div class="kpi-card accent-navy"><div class="kpi-label">إجمالي العروض</div><div class="kpi-value">${sm.quoteCount}</div><div class="kpi-sub"><span>القيمة: ${U().fmtMoney(sm.quoteValue, cur)}</span></div></div>
+        <div class="kpi-card accent-emerald"><div class="kpi-label">تحويل مباشر (نفس المندوب)</div><div class="kpi-value text-success">${sm.qtSameRepCount}</div><div class="kpi-sub"><span>${U().fmtPct(sm.qtDirectConvRate)} من العروض</span></div></div>
+        <div class="kpi-card accent-amber"><div class="kpi-label">نفذ عبر مندوب آخر</div><div class="kpi-value text-warning">${sm.qtCrossRepCount}</div><div class="kpi-sub"><span>تحويل متقاطع</span></div></div>
+        <div class="kpi-card accent-teal"><div class="kpi-label">معدل التحويل بالقيمة</div><div class="kpi-value text-teal">${U().fmtPct(sm.qtValueConvRate)}</div><div class="kpi-sub"><span>${U().fmtNum(sm.quoteExecValue)} منفّذ</span></div></div>
+      </div>
+
+      <div class="toolbar">
+        <div class="toolbar-group"><span class="form-hint">يميز بدقة بين العروض التي نفذها نفس المندوب وتلك التي نفذها مندوب آخر لنفس العميل.</span></div>
+        <div class="toolbar-group">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-qt-csv">تصدير CSV</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-qt-print">طباعة / PDF</button>
+          <button type="button" class="btn btn-navy btn-sm" id="btn-qt-add">+ عرض سعر جديد</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-body p-0">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>رقم العرض</th><th>التاريخ</th><th>العميل</th><th>المندوب</th><th class="num">القيمة</th><th>حالة CSV</th><th>التقييم الفعلي الدقيق</th><th class="center">حذف</th></tr></thead>
+              <tbody>
+                ${an.evaluatedQuotes.length === 0 ? '<tr><td colspan="8" class="empty-state">لا توجد عروض أسعار مطابقة.</td></tr>' :
+                  an.evaluatedQuotes.map(q => `
+                    <tr>
+                      <td><span class="code-chip">${U().esc(q.quoteNo)}</span></td>
+                      <td class="num" style="text-align:right;">${U().esc(q.date)}</td>
+                      <td class="fw-600">${U().esc(q.client)}</td>
+                      <td>${U().esc(q.rep)}</td>
+                      <td class="num fw-700">${U().fmtMoney(q.total, cur)}</td>
+                      <td><span class="badge badge-muted">${U().esc(q.statusRaw || '-')}</span></td>
+                      <td>${execBadge(q)}</td>
+                      <td class="center"><button type="button" class="btn btn-ghost btn-xs" data-del-qt="${U().esc(q.id)}">✕</button></td>
+                    </tr>
+                  `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+    container.querySelector('#btn-qt-print').addEventListener('click', () => openSalesPrint(ctx, null, 'sales-quotes'));
+    container.querySelector('#btn-qt-csv').addEventListener('click', () => {
+      U().exportCSV(`quotations-${U().todayISO()}.csv`, ['رقم العرض', 'التاريخ', 'العميل', 'المندوب', 'القيمة', 'الحالة النصية', 'التقييم الفعلي', 'أيام التحويل'],
+        an.evaluatedQuotes.map(q => [q.quoteNo, q.date, q.client, q.rep, q.total, q.statusRaw, q.execCode, q.daysToConvert ?? '']));
+      ctx.toast('تم تصدير عروض الأسعار', 'success');
+    });
+    container.querySelector('#btn-qt-add').addEventListener('click', () => openAddQuoteModal(ctx));
+    container.querySelectorAll('[data-del-qt]').forEach(b => b.addEventListener('click', () => {
+      if (!confirm('هل تريد حذف عرض السعر هذا؟')) return;
+      state.sales.quotations = state.sales.quotations.filter(q => q.id !== b.dataset.delQt);
+      ctx.save(); ctx.render();
+    }));
+  }
+
+  // ---------- 5. CLIENT BALANCES & AGING ----------
+  function renderSalesBalances(container, ctx) {
+    const state = ctx.getState();
+    const cur = state.company.currency || 'ر.س';
+    const { invs, qts } = getFiltered(state, ctx.ui);
+    const an = R().computeFullAnalytics(state.sales, invs, qts);
+    const sm = an.summary;
+
+    container.innerHTML = `
+      <div class="kpi-grid">
+        <div class="kpi-card accent-emerald"><div class="kpi-label">جاري (0 - 30 يوم)</div><div class="kpi-value text-success">${U().fmtMoney(sm.aging.b0, cur)}</div></div>
+        <div class="kpi-card accent-amber"><div class="kpi-label">31 - 60 يوم</div><div class="kpi-value text-warning">${U().fmtMoney(sm.aging.b30, cur)}</div></div>
+        <div class="kpi-card accent-crimson"><div class="kpi-label">61 - 90 يوم</div><div class="kpi-value text-danger">${U().fmtMoney(sm.aging.b60, cur)}</div></div>
+        <div class="kpi-card accent-crimson"><div class="kpi-label">أكثر من 90 يوم</div><div class="kpi-value text-danger">${U().fmtMoney(sm.aging.b90, cur)}</div></div>
+      </div>
+      <div class="toolbar">
+        <div class="toolbar-group"><span class="form-hint">حد عدم النشاط الحالي: ${state.sales.inactiveDays} يوم.</span></div>
+        <div class="toolbar-group">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-bal-csv">تصدير Excel (CSV)</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-bal-print">طباعة / PDF</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-body p-0">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>العميل</th><th>المندوب</th><th class="num">الفواتير</th><th class="num">صافي البيع</th><th class="num">المحصل</th><th class="num">المتبقي</th><th class="num">0-30</th><th class="num">31-60</th><th class="num">61-90</th><th class="num">+90</th><th>الحالة</th></tr></thead>
+              <tbody>
+                ${an.clients.length === 0 ? '<tr><td colspan="11" class="empty-state">لا توجد أرصدة عملاء.</td></tr>' :
+                  an.clients.map(c => `<tr>
+                    <td class="fw-700">${U().esc(c.client)}</td>
+                    <td>${U().esc(c.rep)}</td>
+                    <td class="num">${c.invCount}</td>
+                    <td class="num">${U().fmtNum(c.netSales)}</td>
+                    <td class="num text-success">${U().fmtNum(c.paid)}</td>
+                    <td class="num fw-700 ${c.remaining > 0 ? 'text-danger' : ''}">${U().fmtNum(c.remaining)}</td>
+                    <td class="num">${c.b0 ? U().fmtNum(c.b0) : '-'}</td>
+                    <td class="num">${c.b30 ? U().fmtNum(c.b30) : '-'}</td>
+                    <td class="num">${c.b60 ? U().fmtNum(c.b60) : '-'}</td>
+                    <td class="num text-danger">${c.b90 ? U().fmtNum(c.b90) : '-'}</td>
+                    <td>${c.isActive ? '<span class="badge badge-success">نشط</span>' : `<span class="badge badge-warning">خامل (${c.daysInactive}ي)</span>`}</td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+    container.querySelector('#btn-bal-print').addEventListener('click', () => openSalesPrint(ctx, null, 'sales-balances'));
+    container.querySelector('#btn-bal-csv').addEventListener('click', () => {
+      U().exportCSV(`client-aging-${U().todayISO()}.csv`, ['العميل', 'المندوب', 'الفواتير', 'صافي البيع', 'المحصل', 'المتبقي', '0-30', '31-60', '61-90', '+90', 'آخر فاتورة'],
+        an.clients.map(c => [c.client, c.rep, c.invCount, c.netSales, c.paid, c.remaining, c.b0, c.b30, c.b60, c.b90, c.lastDate]));
+      ctx.toast('تم تصدير أرصدة وأعمار ديون العملاء', 'success');
+    });
+  }
+
+  // ---------- 6. INVOICES LEDGER ----------
+  function renderSalesInvoices(container, ctx) {
+    const state = ctx.getState();
+    const cur = state.company.currency || 'ر.س';
+    const { invs } = getFiltered(state, ctx.ui);
+    const q = U().normalizeArabic(ctx.ui.invSearch || '');
+    const stFilter = ctx.ui.invStatusFilter || 'all';
+
+    const list = invs
+      .filter(i => stFilter === 'all' || R().invoiceStatus(i) === stFilter)
+      .filter(i => !q || U().normalizeArabic(i.invoiceNo).includes(q) || U().normalizeArabic(i.client).includes(q) || U().normalizeArabic(i.rep).includes(q))
+      .sort((a, b) => b.date.localeCompare(a.date) || b.invoiceNo.localeCompare(a.invoiceNo));
+
+    const totM = list.reduce((s, i) => s + U().toMinor(i.total), 0);
+    const paidM = list.reduce((s, i) => s + U().toMinor(i.paid), 0);
+    const remM = list.reduce((s, i) => s + U().toMinor(i.remaining), 0);
+
+    container.innerHTML = `
+      <div class="toolbar">
+        <div class="toolbar-group">
+          <input type="search" id="inv-q" class="form-control input-sm" style="min-width:220px;" placeholder="بحث برقم الفاتورة أو العميل..." value="${U().esc(ctx.ui.invSearch || '')}" />
+          <select id="inv-st" class="form-control input-sm" style="width:140px;">
+            <option value="all" ${stFilter === 'all' ? 'selected' : ''}>كل الحالات</option>
+            <option value="paid" ${stFilter === 'paid' ? 'selected' : ''}>مدفوعة</option>
+            <option value="partial" ${stFilter === 'partial' ? 'selected' : ''}>جزئية</option>
+            <option value="unpaid" ${stFilter === 'unpaid' ? 'selected' : ''}>غير مدفوعة</option>
+            <option value="return" ${stFilter === 'return' ? 'selected' : ''}>مرتجع / دائن</option>
+          </select>
+        </div>
+        <div class="toolbar-group">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-inv-csv">تصدير CSV</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-inv-print">طباعة / PDF</button>
+          <button type="button" class="btn btn-navy btn-sm" id="btn-inv-add">+ فاتورة جديدة</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-body p-0">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>العميل</th><th>المندوب</th><th class="num">الإجمالي</th><th class="num">المحصل</th><th class="num">المتبقي</th><th>الحالة</th><th class="center">إجراءات</th></tr></thead>
+              <tbody>
+                ${list.length === 0 ? '<tr><td colspan="9" class="empty-state">لا توجد فواتير مطابقة.</td></tr>' :
+                  list.map(i => {
+                    const st = R().invoiceStatus(i);
+                    const mismatch = i.total >= 0 && Math.abs((U().toMinor(i.paid) + U().toMinor(i.remaining)) - U().toMinor(i.total)) > 1;
+                    return `<tr>
+                      <td><span class="code-chip">${U().esc(i.invoiceNo)}</span>${mismatch ? ' <span title="فرق حسابي بين الإجمالي والمدفوع والمتبقي">⚠</span>' : ''}</td>
+                      <td class="num" style="text-align:right;">${U().esc(i.date)}</td>
+                      <td class="fw-600">${U().esc(i.client)}</td>
+                      <td>${U().esc(i.rep)}</td>
+                      <td class="num fw-700">${U().fmtNum(i.total)}</td>
+                      <td class="num text-success">${U().fmtNum(i.paid)}</td>
+                      <td class="num ${i.remaining > 0 ? 'text-danger fw-600' : 'text-muted'}">${U().fmtNum(i.remaining)}</td>
+                      <td>${statusBadge(st)}</td>
+                      <td class="center">
+                        <div class="action-btns">
+                          ${i.remaining > 0.01 ? `<button type="button" class="btn btn-success-soft btn-xs" data-pay-inv="${U().esc(i.id)}">تحصيل</button>` : ''}
+                          <button type="button" class="btn btn-ghost btn-xs" data-del-inv="${U().esc(i.id)}">✕</button>
+                        </div>
+                      </td>
+                    </tr>`;
+                  }).join('')}
+              </tbody>
+              ${list.length ? `<tfoot><tr><td colspan="4">الإجمالي (${list.length} فاتورة)</td><td class="num">${U().fmtMoney(U().fromMinor(totM), cur)}</td><td class="num text-success">${U().fmtNum(U().fromMinor(paidM))}</td><td class="num text-danger">${U().fmtNum(U().fromMinor(remM))}</td><td colspan="2"></td></tr></tfoot>` : ''}
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+    container.querySelector('#inv-q').addEventListener('input', e => { ctx.ui.invSearch = e.target.value; ctx.render(); });
+    container.querySelector('#inv-st').addEventListener('change', e => { ctx.ui.invStatusFilter = e.target.value; ctx.render(); });
+    container.querySelector('#btn-inv-print').addEventListener('click', () => openSalesPrint(ctx, null, 'sales-invoices'));
+    container.querySelector('#btn-inv-add').addEventListener('click', () => openAddInvoiceModal(ctx));
+    container.querySelector('#btn-inv-csv').addEventListener('click', () => {
+      U().exportCSV(`invoices-${U().todayISO()}.csv`, ['رقم الفاتورة', 'التاريخ', 'العميل', 'المندوب', 'الإجمالي', 'المحصل', 'المتبقي', 'ملاحظات'],
+        list.map(i => [i.invoiceNo, i.date, i.client, i.rep, i.total, i.paid, i.remaining, i.notes]));
+      ctx.toast('تم تصدير الفواتير إلى CSV', 'success');
+    });
+    container.querySelectorAll('[data-pay-inv]').forEach(b => b.addEventListener('click', () => openPaymentModal(ctx, b.dataset.payInv)));
+    container.querySelectorAll('[data-del-inv]').forEach(b => b.addEventListener('click', () => {
+      if (!confirm('حذف هذه الفاتورة نهائيًا؟')) return;
+      state.sales.invoices = state.sales.invoices.filter(x => x.id !== b.dataset.delInv);
+      ctx.save(); ctx.render();
+    }));
+  }
+
+  // ---------- 7. SMART CSV IMPORT ----------
+  function renderSalesImport(container, ctx) {
+    const state = ctx.getState();
+    const pending = ctx.ui.pendingCsv;
+    const aliasCount = Object.keys(state.sales.repAliases || {}).length;
+
+    container.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">استيراد ملفات CSV (فواتير المبيعات أو عروض الأسعار)</div>
+            <div class="card-subtitle">يكتشف ترميز العربية (UTF-8 / Windows-1256) والفاصل تلقائيًا، ويتجاهل صفوف الإجماليات، ويطبّق قواعد دمج المناديب الدائمة (${aliasCount} قاعدة مفعّلة)</div>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="form-grid-3 mb-12">
+            <div class="form-group">
+              <label class="form-label">نوع البيانات</label>
+              <select id="imp-kind" class="form-control">
+                <option value="invoices" ${pending?.kind === 'invoices' ? 'selected' : ''}>فواتير المبيعات</option>
+                <option value="quotations" ${pending?.kind === 'quotations' ? 'selected' : ''}>عروض الأسعار</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">وضع الاستيراد</label>
+              <select id="imp-mode" class="form-control">
+                <option value="upsert">إضافة الجديد وتحديث المكرر</option>
+                <option value="skip">إضافة الجديد فقط (تجاهل المكرر)</option>
+                <option value="replace">استبدال البيانات الحالية بالكامل</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">اختر ملف CSV</label>
+              <input type="file" id="imp-file" accept=".csv,.txt" class="form-control" />
+            </div>
+          </div>
+
+          ${pending ? `
+            <div class="alert alert-info">تمت قراءة <strong>${U().esc(pending.fileName)}</strong> (${pending.encoding}) — ${pending.rows.length} صف. تحقق من ربط الأعمدة:</div>
+            <div class="form-grid-4 mb-12">
+              ${pending.fields.map(fl => `
+                <div class="form-group">
+                  <label class="form-label">${U().esc(fl.label)}</label>
+                  <select class="form-control input-sm imp-map" data-field="${fl.key}">
+                    <option value="-1">-- تجاهل --</option>
+                    ${pending.headers.map((h, i) => `<option value="${i}" ${pending.mapping[fl.key] === i ? 'selected' : ''}>${U().esc(h)}</option>`).join('')}
+                  </select>
+                </div>
+              `).join('')}
+            </div>
+            <div class="flex-between flex-wrap gap-8">
+              <label style="display:flex;align-items:center;gap:6px;font-size:0.84rem;">
+                <input type="checkbox" id="imp-auto-alias" checked style="accent-color:var(--teal);" />
+                <span>تطبيق قواعد دمج أسماء المناديب الدائمة تلقائيًا أثناء الاستيراد</span>
+              </label>
+              <button type="button" class="btn btn-primary" id="imp-confirm">تأكيد الاستيراد الآن</button>
+            </div>
+          ` : '<div class="empty-state">ارفع ملف CSV من نظامك المحاسبي أو Excel للبدء (يمكنك أيضًا استعادة نسخة JSON من نظام CRC الأصلي من صفحة الإعدادات).</div>'}
+        </div>
+      </div>
+    `;
+
+    const guessMap = (headers, kind) => {
+      const fields = kind === 'quotations'
+        ? [
+            { key: 'quoteNo', label: 'رقم العرض', re: /رقم|quote|no|ref/i },
+            { key: 'date', label: 'التاريخ', re: /تاريخ|date/i },
+            { key: 'client', label: 'العميل', re: /عميل|زبون|client|customer/i },
+            { key: 'rep', label: 'المندوب', re: /مندوب|مسؤول|مسئول|بائع|rep|sales/i },
+            { key: 'total', label: 'القيمة', re: /اجمالي|مبلغ|قيمه|total|amount/i },
+            { key: 'status', label: 'الحالة', re: /حاله|status/i }
+          ]
+        : [
+            { key: 'invoiceNo', label: 'رقم الفاتورة', re: /رقم|inv|no|ref/i },
+            { key: 'date', label: 'التاريخ', re: /تاريخ|date/i },
+            { key: 'client', label: 'العميل', re: /عميل|زبون|client|customer/i },
+            { key: 'rep', label: 'المندوب', re: /مندوب|مسؤول|مسئول|بائع|rep|sales/i },
+            { key: 'total', label: 'الإجمالي', re: /اجمالي|مبلغ|قيمه|total|amount/i },
+            { key: 'paid', label: 'المدفوع', re: /مدفوع|محصل|مسدد|paid/i },
+            { key: 'remaining', label: 'المتبقي', re: /متبقي|باقي|رصيد|remaining|due/i }
+          ];
+      const mapping = {};
+      fields.forEach(fl => {
+        const idx = headers.findIndex(h => fl.re.test(U().normalizeArabic(h)));
+        mapping[fl.key] = idx;
+      });
+      return { fields, mapping };
+    };
+
+    container.querySelector('#imp-file').addEventListener('change', async e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const buf = await file.arrayBuffer();
+      const { text, encoding } = U().decodeCsvBuffer(buf);
+      const parsed = U().parseCsv(text);
+      const kind = container.querySelector('#imp-kind').value;
+      const { fields, mapping } = guessMap(parsed.headers, kind);
+      ctx.ui.pendingCsv = { fileName: file.name, encoding, kind, headers: parsed.headers, rows: parsed.rows, fields, mapping };
+      ctx.render();
+    });
+
+    container.querySelector('#imp-kind').addEventListener('change', e => {
+      if (!ctx.ui.pendingCsv) return;
+      const kind = e.target.value;
+      const { fields, mapping } = guessMap(ctx.ui.pendingCsv.headers, kind);
+      ctx.ui.pendingCsv.kind = kind;
+      ctx.ui.pendingCsv.fields = fields;
+      ctx.ui.pendingCsv.mapping = mapping;
+      ctx.render();
+    });
+
+    container.querySelectorAll('.imp-map').forEach(sel => sel.addEventListener('change', () => {
+      if (ctx.ui.pendingCsv) ctx.ui.pendingCsv.mapping[sel.dataset.field] = Number(sel.value);
+    }));
+
+    const confirmBtn = container.querySelector('#imp-confirm');
+    if (confirmBtn && pending) confirmBtn.addEventListener('click', () => {
+      const m = pending.mapping;
+      const useAlias = container.querySelector('#imp-auto-alias').checked;
+      const mode = container.querySelector('#imp-mode').value;
+      const isQt = pending.kind === 'quotations';
+      const summaryRe = /^(الاجمالي|المجموع|total|sum|grand total|صف الاجمالي)$/i;
+
+      let skipped = 0, added = 0, updated = 0, aliasApplied = 0;
+      const items = [];
+      pending.rows.forEach((r, idx) => {
+        const g = k => (m[k] >= 0 && m[k] < r.length) ? U().cleanDisplay(r[m[k]]) : '';
+        const no = g(isQt ? 'quoteNo' : 'invoiceNo');
+        const client = g('client');
+        const date = U().parseDateISO(g('date'));
+        if (summaryRe.test(U().normalizeArabic(no)) || summaryRe.test(U().normalizeArabic(client))) { skipped++; return; }
+        if (!no && !client) { skipped++; return; }
+        const rawRep = g('rep') || 'غير محدد';
+        const resolvedRep = useAlias ? R().resolveRepName(state.sales, rawRep) : rawRep;
+        if (useAlias && resolvedRep !== rawRep) aliasApplied++;
+
+        if (isQt) {
+          items.push({ id: U().uid('qt'), quoteNo: no || `QT-${idx + 1}`, date: date || U().todayISO(), client: client || 'غير محدد', rep: resolvedRep, total: U().round2(U().parseCleanNumber(g('total')) || 0), statusRaw: g('status'), notes: '' });
+        } else {
+          let total = m.total >= 0 ? (U().parseCleanNumber(g('total')) ?? 0) : 0;
+          let paid = m.paid >= 0 ? U().parseCleanNumber(g('paid')) : null;
+          let rem = m.remaining >= 0 ? U().parseCleanNumber(g('remaining')) : null;
+          if (paid === null && rem !== null) paid = total - rem;
+          else if (rem === null && paid !== null) rem = total - paid;
+          else if (paid === null && rem === null) { paid = 0; rem = total; }
+          items.push({ id: U().uid('inv'), invoiceNo: no || `INV-${idx + 1}`, date: date || U().todayISO(), client: client || 'غير محدد', rep: resolvedRep, total: U().round2(total), paid: U().round2(paid), remaining: U().round2(rem), notes: '', payments: [] });
+        }
+      });
+
+      const arr = isQt ? state.sales.quotations : state.sales.invoices;
+      const noField = isQt ? 'quoteNo' : 'invoiceNo';
+      if (mode === 'replace') {
+        if (isQt) state.sales.quotations = items; else state.sales.invoices = items;
+        added = items.length;
+      } else {
+        const idxMap = new Map(arr.map((it, i) => [U().normalizeArabic(it[noField]), i]));
+        items.forEach(it => {
+          const k = U().normalizeArabic(it[noField]);
+          if (idxMap.has(k)) {
+            if (mode === 'upsert') { arr[idxMap.get(k)] = { ...it, id: arr[idxMap.get(k)].id }; updated++; }
+          } else {
+            idxMap.set(k, arr.length); arr.push(it); added++;
+          }
+        });
+      }
+
+      ctx.ui.pendingCsv = null;
+      ctx.save();
+      ctx.toast(`تم الاستيراد: +${added} جديد • ${updated} محدّث • ${skipped} مستبعد • ${aliasApplied} اسم موحّد تلقائيًا`, 'success');
+      ctx.navigate(isQt ? 'sales-quotes' : 'sales-dash');
+    });
+  }
+
+  // ---------- 8. DATA QUALITY AUDITOR ----------
+  function renderSalesAudit(container, ctx) {
+    const state = ctx.getState();
+    const audit = R().auditSalesData(state.sales);
+
+    container.innerHTML = `
+      <div class="alert ${audit.isClean ? 'alert-success' : 'alert-warning'}">
+        <span>${audit.isClean ? '✓' : '⚠'}</span>
+        <div>
+          <strong>${audit.isClean ? 'تهانينا! جميع بيانات المبيعات نظيفة ومتوازنة 100%.' : `تم رصد ${audit.issuesCount} ملاحظة جودة بيانات يُنصح بمراجعتها لرفع دقة التقارير.`}</strong>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card accent-crimson"><div class="kpi-label">فواتير بأرقام مكررة</div><div class="kpi-value">${audit.duplicateInvoices.length}</div></div>
+        <div class="kpi-card accent-amber"><div class="kpi-label">اختلاف (مدفوع+متبقي ≠ إجمالي)</div><div class="kpi-value">${audit.mismatchedInvoices.length}</div></div>
+        <div class="kpi-card accent-gold"><div class="kpi-label">مجموعات أسماء مناديب مكررة</div><div class="kpi-value">${audit.dupReps.totalSuggestions}</div></div>
+        <div class="kpi-card accent-teal"><div class="kpi-label">فواتير بدون اسم مندوب</div><div class="kpi-value">${audit.unassignedInvoices.length}</div></div>
+      </div>
+
+      ${audit.mismatchedInvoices.length ? `
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">فواتير بها فرق حسابي (المدفوع + المتبقي ≠ الإجمالي)</div>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-fix-mismatches">تصحيح المتبقي تلقائيًا</button>
+          </div>
+          <div class="card-body p-0">
+            <table class="data-table">
+              <thead><tr><th>الفاتورة</th><th>العميل</th><th class="num">الإجمالي</th><th class="num">المدفوع</th><th class="num">المتبقي المسجل</th><th class="num">الفرق</th></tr></thead>
+              <tbody>${audit.mismatchedInvoices.map(m => `<tr><td><span class="code-chip">${U().esc(m.invoiceNo)}</span></td><td>${U().esc(m.client)}</td><td class="num">${U().fmtNum(m.total)}</td><td class="num">${U().fmtNum(m.paid)}</td><td class="num">${U().fmtNum(m.remaining)}</td><td class="num text-danger fw-700">${U().fmtNum(m.diff)}</td></tr>`).join('')}</tbody>
+            </table>
+          </div>
+        </div>
+      ` : ''}
+
+      ${audit.dupReps.totalSuggestions ? `
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">أسماء مناديب بحاجة للدمج والتوحيد</div>
+            <button type="button" class="btn btn-gold btn-sm" data-goto="sales-merge">فتح مركز دمج الأسماء ←</button>
+          </div>
+          <div class="card-body fs-sm">
+            ${[...audit.dupReps.exactClusters, ...audit.dupReps.fuzzyClusters].map(cl => `<div style="padding:5px 0;border-bottom:1px solid var(--border);">${cl.members.map(m => U().esc(m.name)).join(' ↔ ')} <span class="badge ${cl.kind === 'exact' ? 'badge-success' : 'badge-gold'}">${cl.similarity}%</span></div>`).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      ${audit.duplicateInvoices.length ? `
+        <div class="card">
+          <div class="card-header"><div class="card-title">أرقام فواتير مكررة</div></div>
+          <div class="card-body fs-sm">
+            ${audit.duplicateInvoices.map(g => `<div style="padding:5px 0;border-bottom:1px solid var(--border);">رقم الفاتورة: <span class="code-chip">${U().esc(g[0].invoiceNo)}</span> (${g.length} نسخ)</div>`).join('')}
+          </div>
+        </div>
+      ` : ''}
+    `;
+
+    container.querySelectorAll('[data-goto]').forEach(b => b.addEventListener('click', () => ctx.navigate(b.dataset.goto)));
+    const fixBtn = container.querySelector('#btn-fix-mismatches');
+    if (fixBtn) fixBtn.addEventListener('click', () => {
+      audit.mismatchedInvoices.forEach(m => {
+        const inv = state.sales.invoices.find(i => i.id === m.id);
+        if (inv) inv.remaining = U().fromMinor(U().toMinor(inv.total) - U().toMinor(inv.paid));
+      });
+      ctx.save(); ctx.toast('تم تصحيح قيم المتبقي حسابيًا بنجاح', 'success'); ctx.render();
+    });
+  }
+
+  // ---------- Modals: Add Invoice / Record Payment / Add Quote ----------
+  function openAddInvoiceModal(ctx) {
+    const state = ctx.getState();
+    const reps = R().getCombinedReps(state.sales).map(r => r.name);
+    ctx.openModal({
+      title: 'إضافة فاتورة مبيعات جديدة',
+      bodyHtml: `
+        <div class="form-grid">
+          <div class="form-group"><label class="form-label">رقم الفاتورة *</label><input type="text" id="mi-no" class="form-control" value="INV-${state.sales.invoices.length + 1001}" /></div>
+          <div class="form-group"><label class="form-label">التاريخ *</label><input type="date" id="mi-date" class="form-control" value="${U().todayISO()}" /></div>
+          <div class="form-group"><label class="form-label">اسم العميل *</label><input type="text" id="mi-client" class="form-control" /></div>
+          <div class="form-group"><label class="form-label">مسؤول المبيعات *</label><input type="text" id="mi-rep" list="mi-reps-dl" class="form-control" placeholder="يُوحّد تلقائيًا..." /><datalist id="mi-reps-dl">${reps.map(r => `<option value="${U().esc(r)}">`).join('')}</datalist></div>
+          <div class="form-group"><label class="form-label">إجمالي الفاتورة *</label><input type="number" step="0.01" id="mi-total" class="form-control num" /></div>
+          <div class="form-group"><label class="form-label">المبلغ المحصل</label><input type="number" step="0.01" id="mi-paid" class="form-control num" value="0" /></div>
+          <div class="form-group span-2"><label class="form-label">ملاحظات</label><input type="text" id="mi-notes" class="form-control" /></div>
+        </div>
+      `,
+      footerHtml: `<button type="button" class="btn btn-secondary" data-close-modal>إلغاء</button><button type="button" class="btn btn-primary" id="mi-save">حفظ الفاتورة</button>`,
+      onMount: (modal) => {
+        modal.querySelector('#mi-save').addEventListener('click', () => {
+          const total = U().round2(Number(modal.querySelector('#mi-total').value) || 0);
+          const paid = U().round2(Number(modal.querySelector('#mi-paid').value) || 0);
+          const rem = U().fromMinor(U().toMinor(total) - U().toMinor(paid));
+          const rep = R().resolveRepName(state.sales, modal.querySelector('#mi-rep').value);
+          state.sales.invoices.push({
+            id: U().uid('inv'),
+            invoiceNo: modal.querySelector('#mi-no').value.trim() || 'INV',
+            date: modal.querySelector('#mi-date').value || U().todayISO(),
+            client: U().cleanDisplay(modal.querySelector('#mi-client').value) || 'غير محدد',
+            rep, total, paid, remaining: rem,
+            notes: modal.querySelector('#mi-notes').value.trim(),
+            payments: []
+          });
+          ctx.save(); ctx.closeModal(); ctx.toast('تمت إضافة الفاتورة بنجاح', 'success'); ctx.render();
+        });
+      }
+    });
+  }
+
+  function openPaymentModal(ctx, invId) {
+    const state = ctx.getState();
+    const inv = state.sales.invoices.find(i => i.id === invId);
+    if (!inv) return;
+    ctx.openModal({
+      title: `تسجيل دفعة للفاتورة ${inv.invoiceNo}`,
+      size: 'modal-sm',
+      bodyHtml: `
+        <div class="alert alert-info">العميل: <strong>${U().esc(inv.client)}</strong><br/>المتبقي الحالي: <strong>${U().fmtMoney(inv.remaining, state.company.currency)}</strong></div>
+        <div class="form-group mb-12"><label class="form-label">مبلغ الدفعة</label><input type="number" step="0.01" id="mp-amt" class="form-control num" value="${inv.remaining}" /></div>
+        <div class="form-group"><label class="form-label">تاريخ التحصيل</label><input type="date" id="mp-date" class="form-control" value="${U().todayISO()}" /></div>
+      `,
+      footerHtml: `<button type="button" class="btn btn-secondary" data-close-modal>إلغاء</button><button type="button" class="btn btn-primary" id="mp-save">تسجيل الدفعة</button>`,
+      onMount: (modal) => {
+        modal.querySelector('#mp-save').addEventListener('click', () => {
+          const amtM = U().toMinor(modal.querySelector('#mp-amt').value);
+          if (amtM <= 0) return ctx.toast('أدخل مبلغًا صحيحًا', 'error');
+          inv.paid = U().fromMinor(U().toMinor(inv.paid) + amtM);
+          inv.remaining = U().fromMinor(Math.max(0, U().toMinor(inv.total) - U().toMinor(inv.paid)));
+          inv.payments = inv.payments || [];
+          inv.payments.push({ date: modal.querySelector('#mp-date').value, amount: U().fromMinor(amtM) });
+          ctx.save(); ctx.closeModal(); ctx.toast('تم تسجيل الدفعة وتحديث الرصيد', 'success'); ctx.render();
+        });
+      }
+    });
+  }
+
+  function openAddQuoteModal(ctx) {
+    const state = ctx.getState();
+    ctx.openModal({
+      title: 'إضافة عرض سعر جديد',
+      bodyHtml: `
+        <div class="form-grid">
+          <div class="form-group"><label class="form-label">رقم العرض</label><input type="text" id="mq-no" class="form-control" value="QT-${state.sales.quotations.length + 501}" /></div>
+          <div class="form-group"><label class="form-label">التاريخ</label><input type="date" id="mq-date" class="form-control" value="${U().todayISO()}" /></div>
+          <div class="form-group"><label class="form-label">العميل</label><input type="text" id="mq-client" class="form-control" /></div>
+          <div class="form-group"><label class="form-label">مسؤول المبيعات</label><input type="text" id="mq-rep" class="form-control" /></div>
+          <div class="form-group"><label class="form-label">قيمة العرض</label><input type="number" step="0.01" id="mq-total" class="form-control num" /></div>
+          <div class="form-group"><label class="form-label">الحالة</label><input type="text" id="mq-st" class="form-control" value="مرسل" /></div>
+        </div>
+      `,
+      footerHtml: `<button type="button" class="btn btn-secondary" data-close-modal>إلغاء</button><button type="button" class="btn btn-primary" id="mq-save">حفظ العرض</button>`,
+      onMount: (modal) => {
+        modal.querySelector('#mq-save').addEventListener('click', () => {
+          state.sales.quotations.push({
+            id: U().uid('qt'),
+            quoteNo: modal.querySelector('#mq-no').value.trim() || 'QT',
+            date: modal.querySelector('#mq-date').value || U().todayISO(),
+            client: U().cleanDisplay(modal.querySelector('#mq-client').value) || 'غير محدد',
+            rep: R().resolveRepName(state.sales, modal.querySelector('#mq-rep').value),
+            total: U().round2(Number(modal.querySelector('#mq-total').value) || 0),
+            statusRaw: modal.querySelector('#mq-st').value.trim(),
+            notes: ''
+          });
+          ctx.save(); ctx.closeModal(); ctx.toast('تمت إضافة عرض السعر بنجاح', 'success'); ctx.render();
+        });
+      }
+    });
+  }
+
+  global.CrcSalesUI = {
+    renderSalesDash,
+    renderSalesReps,
+    renderSalesMerge,
+    renderSalesQuotes,
+    renderSalesBalances,
+    renderSalesInvoices,
+    renderSalesImport,
+    renderSalesAudit,
+    openSalesPrint,
+    getPeriodLabel
+  };
+})(window);
