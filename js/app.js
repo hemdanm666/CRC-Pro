@@ -13,25 +13,31 @@
   const VIEW_META = {
     overview: { title: 'لوحة التحكم الشاملة', sub: 'نظرة موحدة على المبيعات، العروض، الموردين، والعهد النقدية' },
     'sales-dash': { title: 'لوحة المبيعات والتحصيل', sub: 'تحليلات دقيقة بالحساب الصحيح (هلالات/قروش) وكشف التكرار' },
+    'sales-search': { title: 'بحث المندوب والشركات', sub: 'اعرض كل الشركات لكل مندوب مع عدد النشطة وغير النشطة، أو ابحث باسم الشركة' },
     'sales-reps': { title: 'تقرير أداء مسؤولي المبيعات', sub: 'مقارنة شاملة مع زر طباعة فردي باسم المندوب مزينًا في منتصف الصفحة' },
     'sales-merge': { title: 'مركز دمج وتوحيد أسماء المناديب', sub: 'كشف تلقائي ذكي + قواعد دائمة تُطبق على الاستيراد + تراجع (Undo)' },
     'sales-quotes': { title: 'عروض الأسعار ومعدل التحويل', sub: 'فصل التحويل المباشر عن التنفيذ عبر مندوب آخر وقياس القيمة' },
-    'sales-balances': { title: 'أرصدة العملاء وأعمار الديون', sub: 'تحليل المديونيات (0-30 / 31-60 / 61-90 / +90 يوم)' },
+    'sales-balances': { title: 'أرصدة العملاء وأعمار الديون', sub: 'إجمالي المستحق عليهم فقط تلقائيًا (0-30 / 31-60 / 61-90 / +90 يوم)' },
     'sales-invoices': { title: 'سجل فواتير المبيعات', sub: 'إدارة الفواتير وتسجيل الدفعات الجزئية وكشف المرتجعات' },
     'sales-import': { title: 'استيراد CSV الذكي', sub: 'يدعم العربية تلقائيًا ويطبّق قواعد دمج المناديب عند الاستيراد' },
     'sales-audit': { title: 'مدقق دقة وجودة البيانات', sub: 'كشف الأرقام المكررة وفروق المدفوع/المتبقي والأسماء المتشابهة' },
-    suppliers: { title: 'الموردون والمديونيات', sub: 'أرصدة الموردين وسجل الفواتير والدفعات والتقارير' },
-    custody: { title: 'العهد النقدية', sub: 'إدارة العهد المتعددة والحركات وكشوفات الطباعة' },
+    suppliers: { title: 'الموردون وتقاريرهم', sub: 'أرصدة الموردين، استيراد ملفات CSV، تعديل/حذف العمليات، وطباعة التقرير' },
+    custody: { title: 'العهد النقدية والبنود', sub: 'إضافة وتعديل وحذف كامل للحركات والبنود والتصنيفات وأمناء العهد' },
     settings: { title: 'الإعدادات والنسخ الاحتياطي', sub: 'بيانات الشركة، تنسيق تزيين الطباعة، واستيراد نسخ CRC الأصلية' }
   };
 
   let appState = null;
+  let deferredInstallPrompt = null;
   const ui = {
     view: 'sales-dash',
     fuzzyThreshold: 0.76,
     invSearch: '',
     invStatusFilter: 'all',
+    balancesDueOnly: true,
+    smartSearchQuery: '',
+    smartSearchFilter: 'all',
     pendingCsv: null,
+    pendingSupCsv: null,
     salesFilters: {
       periodMode: 'all',
       day: '',
@@ -89,7 +95,7 @@
 
   function updateSalesFilterBar() {
     const bar = document.getElementById('sales-filter-bar');
-    const isSales = ui.view.startsWith('sales-') && ui.view !== 'sales-import' && ui.view !== 'sales-merge' && ui.view !== 'sales-audit';
+    const isSales = ui.view.startsWith('sales-') && ui.view !== 'sales-import' && ui.view !== 'sales-merge' && ui.view !== 'sales-audit' && ui.view !== 'sales-search';
     bar.classList.toggle('hidden', !isSales);
     if (!isSales) return;
 
@@ -154,13 +160,13 @@
     const meta = VIEW_META[ui.view] || VIEW_META['sales-dash'];
     document.getElementById('page-title').textContent = meta.title;
     document.getElementById('page-subtitle').textContent = meta.sub;
-    document.getElementById('brand-company-name').textContent = appState.company.name || 'نظام CRC المطور';
+    document.getElementById('brand-company-name').textContent = appState.company.name || 'MA CRC Pro';
 
     const logoBox = document.getElementById('brand-logo-box');
-    if (appState.company.logo) {
-      logoBox.innerHTML = `<img src="${U.esc(appState.company.logo)}" alt="شعار" />`;
-    } else {
-      logoBox.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 21h18"/><path d="M5 21V7l7-4v18"/><path d="M19 21V11l-7-4"/></svg>`;
+    const desiredLogo = appState.company.logo || 'icons/icon-192.png';
+    if (logoBox.dataset.logoSrc !== desiredLogo) {
+      logoBox.dataset.logoSrc = desiredLogo;
+      logoBox.innerHTML = `<img src="${U.esc(desiredLogo)}" alt="MA" />`;
     }
 
     document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === ui.view));
@@ -188,6 +194,7 @@
     switch (ui.view) {
       case 'overview': OUI.renderOverview(container, ctx); break;
       case 'sales-dash': SUI.renderSalesDash(container, ctx); break;
+      case 'sales-search': SUI.renderSalesSearch(container, ctx); break;
       case 'sales-reps': SUI.renderSalesReps(container, ctx); break;
       case 'sales-merge': SUI.renderSalesMerge(container, ctx); break;
       case 'sales-quotes': SUI.renderSalesQuotes(container, ctx); break;
@@ -241,6 +248,49 @@
     document.getElementById('sf-from').addEventListener('change', e => { ui.salesFilters.from = e.target.value; render(); });
     document.getElementById('sf-to').addEventListener('change', e => { ui.salesFilters.to = e.target.value; render(); });
 
+    // PWA Install App Button
+    const installBtn = document.getElementById('btn-install-app');
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    if (isStandalone && installBtn) installBtn.classList.add('hidden');
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      if (installBtn) installBtn.classList.remove('hidden');
+    });
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      if (installBtn) installBtn.classList.add('hidden');
+      toast('تم تثبيت تطبيق MA CRC Pro بنجاح!', 'success');
+    });
+
+    if (installBtn) {
+      installBtn.addEventListener('click', async () => {
+        if (deferredInstallPrompt) {
+          deferredInstallPrompt.prompt();
+          const { outcome } = await deferredInstallPrompt.userChoice;
+          if (outcome === 'accepted') deferredInstallPrompt = null;
+        } else {
+          openModal({
+            title: 'تثبيت تطبيق MA CRC Pro على الهاتف أو اللابتوب',
+            size: 'modal-sm',
+            bodyHtml: `
+              <div style="text-align:center;margin-bottom:14px;">
+                <img src="icons/icon-192.png" alt="MA" style="width:78px;height:78px;border-radius:18px;box-shadow:0 6px 20px rgba(11,37,60,0.22);" />
+                <div class="fw-700 text-navy" style="font-size:1.08rem;margin-top:8px;">MA CRC Pro</div>
+              </div>
+              <div class="fs-sm" style="line-height:1.8;">
+                <div class="mb-12"><strong>• على أندرويد (Chrome):</strong> اضغط قائمة النقاط الثلاث <code>⋮</code> ثم اختر <strong>تثبيت التطبيق / إضافة إلى الشاشة الرئيسية</strong>.</div>
+                <div class="mb-12"><strong>• على آيفون / آيباد (Safari):</strong> اضغط زر المشاركة <code>⎋</code> ثم اختر <strong>إضافة إلى الصفحة الرئيسية (Add to Home Screen)</strong>.</div>
+                <div><strong>• على الكمبيوتر / اللابتوب (Chrome / Edge):</strong> اضغط أيقونة التثبيت الموجودة على يسار/يمين شريط العنوان أو من القائمة اختر <strong>Install MA CRC Pro</strong>.</div>
+              </div>
+            `,
+            footerHtml: `<button type="button" class="btn btn-primary" data-close-modal>تم</button>`
+          });
+        }
+      });
+    }
+
     document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); rpMenu.classList.remove('open'); } });
   }
 
@@ -248,6 +298,9 @@
     appState = window.CrcState.load();
     bindGlobal();
     render();
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

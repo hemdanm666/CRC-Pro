@@ -1,0 +1,33 @@
+{
+  "name": "CRC Pro | النظام المالي المتكامل المطور",
+  "short_name": "MA CRC Pro",
+  "description": "النظام المالي المتكامل للمبيعات والمناديب وعروض الأسعار والموردين والعهد النقدية مع دمج الأسماء الذكي.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#0B253C",
+  "background_color": "#0B253C",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

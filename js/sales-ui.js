@@ -673,23 +673,38 @@
     }));
   }
 
-  // ---------- 5. CLIENT BALANCES & AGING ----------
+  // ---------- 5. CLIENT BALANCES & AGING (Shows Due-Only Total by Default!) ----------
   function renderSalesBalances(container, ctx) {
     const state = ctx.getState();
     const cur = state.company.currency || 'ر.س';
     const { invs, qts } = getFiltered(state, ctx.ui);
     const an = R().computeFullAnalytics(state.sales, invs, qts);
-    const sm = an.summary;
+    const dueOnly = ctx.ui.balancesDueOnly !== false;
+    const dueClients = an.clients.filter(c => c.remaining > 0.01);
+    const displayRows = dueOnly ? dueClients : an.clients;
+
+    const dueTotalM = displayRows.filter(c => c.remaining > 0.01).reduce((s, c) => s + U().toMinor(c.remaining), 0);
+    const b0M = dueClients.reduce((s, c) => s + U().toMinor(c.b0), 0);
+    const b30M = dueClients.reduce((s, c) => s + U().toMinor(c.b30), 0);
+    const b60M = dueClients.reduce((s, c) => s + U().toMinor(c.b60), 0);
+    const b90M = dueClients.reduce((s, c) => s + U().toMinor(c.b90), 0);
 
     container.innerHTML = `
       <div class="kpi-grid">
-        <div class="kpi-card accent-emerald"><div class="kpi-label">جاري (0 - 30 يوم)</div><div class="kpi-value text-success">${U().fmtMoney(sm.aging.b0, cur)}</div></div>
-        <div class="kpi-card accent-amber"><div class="kpi-label">31 - 60 يوم</div><div class="kpi-value text-warning">${U().fmtMoney(sm.aging.b30, cur)}</div></div>
-        <div class="kpi-card accent-crimson"><div class="kpi-label">61 - 90 يوم</div><div class="kpi-value text-danger">${U().fmtMoney(sm.aging.b60, cur)}</div></div>
-        <div class="kpi-card accent-crimson"><div class="kpi-label">أكثر من 90 يوم</div><div class="kpi-value text-danger">${U().fmtMoney(sm.aging.b90, cur)}</div></div>
+        <div class="kpi-card accent-crimson"><div class="kpi-label">إجمالي المستحق عليهم فقط</div><div class="kpi-value text-danger">${U().fmtMoney(U().fromMinor(dueTotalM), cur)}</div><div class="kpi-sub"><span>${dueClients.length} عميل عليهم مستحق</span></div></div>
+        <div class="kpi-card accent-emerald"><div class="kpi-label">جاري (0 - 30 يوم)</div><div class="kpi-value text-success">${U().fmtMoney(U().fromMinor(b0M), cur)}</div></div>
+        <div class="kpi-card accent-amber"><div class="kpi-label">31 - 60 يوم</div><div class="kpi-value text-warning">${U().fmtMoney(U().fromMinor(b30M), cur)}</div></div>
+        <div class="kpi-card accent-crimson"><div class="kpi-label">61 - 90 يوم</div><div class="kpi-value text-danger">${U().fmtMoney(U().fromMinor(b60M), cur)}</div></div>
+        <div class="kpi-card accent-crimson"><div class="kpi-label">أكثر من 90 يوم</div><div class="kpi-value text-danger">${U().fmtMoney(U().fromMinor(b90M), cur)}</div></div>
       </div>
       <div class="toolbar">
-        <div class="toolbar-group"><span class="form-hint">حد عدم النشاط الحالي: ${state.sales.inactiveDays} يوم.</span></div>
+        <div class="toolbar-group">
+          <label style="display:inline-flex;align-items:center;gap:7px;background:#fff;border:1px solid var(--border-strong);border-radius:6px;padding:5px 10px;cursor:pointer;font-size:0.83rem;font-weight:600;">
+            <input type="checkbox" id="chk-bal-due-only" ${dueOnly ? 'checked' : ''} style="accent-color:var(--teal);width:15px;height:15px;" />
+            <span>عرض العملاء الذين عليهم مستحق فقط (${dueClients.length})</span>
+          </label>
+          <span class="form-hint">حد الخمول: ${state.sales.inactiveDays} يوم</span>
+        </div>
         <div class="toolbar-group">
           <button type="button" class="btn btn-secondary btn-sm" id="btn-bal-csv">تصدير Excel (CSV)</button>
           <button type="button" class="btn btn-primary btn-sm" id="btn-bal-print">طباعة / PDF</button>
@@ -699,16 +714,14 @@
         <div class="card-body p-0">
           <div class="table-wrap">
             <table class="data-table">
-              <thead><tr><th>العميل</th><th>المندوب</th><th class="num">الفواتير</th><th class="num">صافي البيع</th><th class="num">المحصل</th><th class="num">المتبقي</th><th class="num">0-30</th><th class="num">31-60</th><th class="num">61-90</th><th class="num">+90</th><th>الحالة</th></tr></thead>
+              <thead><tr><th>العميل / الشركة</th><th>المندوب</th><th class="num">الفواتير</th><th class="num">المستحق عليهم</th><th class="num">0-30</th><th class="num">31-60</th><th class="num">61-90</th><th class="num">+90</th><th>الحالة</th></tr></thead>
               <tbody>
-                ${an.clients.length === 0 ? '<tr><td colspan="11" class="empty-state">لا توجد أرصدة عملاء.</td></tr>' :
-                  an.clients.map(c => `<tr>
+                ${displayRows.length === 0 ? '<tr><td colspan="9" class="empty-state">لا توجد مستحقات معلقة على العملاء 🎉</td></tr>' :
+                  displayRows.map(c => `<tr>
                     <td class="fw-700">${U().esc(c.client)}</td>
                     <td>${U().esc(c.rep)}</td>
                     <td class="num">${c.invCount}</td>
-                    <td class="num">${U().fmtNum(c.netSales)}</td>
-                    <td class="num text-success">${U().fmtNum(c.paid)}</td>
-                    <td class="num fw-700 ${c.remaining > 0 ? 'text-danger' : ''}">${U().fmtNum(c.remaining)}</td>
+                    <td class="num fw-700 ${c.remaining > 0.01 ? 'text-danger' : 'text-success'}">${c.remaining > 0.01 ? U().fmtNum(c.remaining) : '0.00'}</td>
                     <td class="num">${c.b0 ? U().fmtNum(c.b0) : '-'}</td>
                     <td class="num">${c.b30 ? U().fmtNum(c.b30) : '-'}</td>
                     <td class="num">${c.b60 ? U().fmtNum(c.b60) : '-'}</td>
@@ -716,16 +729,31 @@
                     <td>${c.isActive ? '<span class="badge badge-success">نشط</span>' : `<span class="badge badge-warning">خامل (${c.daysInactive}ي)</span>`}</td>
                   </tr>`).join('')}
               </tbody>
+              ${displayRows.length ? `
+                <tfoot>
+                  <tr>
+                    <td colspan="3">الإجمالي (المستحق عليهم فقط — ${dueClients.length} عميل)</td>
+                    <td class="num text-danger">${U().fmtMoney(U().fromMinor(dueTotalM), cur)}</td>
+                    <td class="num">${U().fmtNum(U().fromMinor(b0M))}</td>
+                    <td class="num">${U().fmtNum(U().fromMinor(b30M))}</td>
+                    <td class="num">${U().fmtNum(U().fromMinor(b60M))}</td>
+                    <td class="num text-danger">${U().fmtNum(U().fromMinor(b90M))}</td>
+                    <td></td>
+                  </tr>
+                </tfoot>
+              ` : ''}
             </table>
           </div>
         </div>
       </div>
     `;
+    container.querySelector('#chk-bal-due-only').addEventListener('change', e => { ctx.ui.balancesDueOnly = e.target.checked; ctx.render(); });
     container.querySelector('#btn-bal-print').addEventListener('click', () => openSalesPrint(ctx, null, 'sales-balances'));
     container.querySelector('#btn-bal-csv').addEventListener('click', () => {
-      U().exportCSV(`client-aging-${U().todayISO()}.csv`, ['العميل', 'المندوب', 'الفواتير', 'صافي البيع', 'المحصل', 'المتبقي', '0-30', '31-60', '61-90', '+90', 'آخر فاتورة'],
-        an.clients.map(c => [c.client, c.rep, c.invCount, c.netSales, c.paid, c.remaining, c.b0, c.b30, c.b60, c.b90, c.lastDate]));
-      ctx.toast('تم تصدير أرصدة وأعمار ديون العملاء', 'success');
+      U().exportCSV(`client-aging-due-${U().todayISO()}.csv`, ['العميل', 'المندوب', 'الفواتير', 'المستحق فقط', '0-30', '31-60', '61-90', '+90', 'آخر فاتورة'],
+        [...displayRows.map(c => [c.client, c.rep, c.invCount, c.remaining > 0 ? c.remaining : 0, c.b0, c.b30, c.b60, c.b90, c.lastDate]),
+         ['الإجمالي (المستحق فقط)', '', '', U().fromMinor(dueTotalM), U().fromMinor(b0M), U().fromMinor(b30M), U().fromMinor(b60M), U().fromMinor(b90M), '']]);
+      ctx.toast('تم تصدير تقرير أعمار الديون (المستحق فقط)', 'success');
     });
   }
 
@@ -1156,8 +1184,171 @@
     });
   }
 
+  // ---------- 9. SMART SEARCH BY SALES REP OR COMPANY NAME ----------
+  function renderSalesSearch(container, ctx) {
+    const state = ctx.getState();
+    const cur = state.company.currency || 'ر.س';
+    const rawQ = ctx.ui.smartSearchQuery || '';
+    const q = U().normalizeArabic(rawQ);
+    const statusFilter = ctx.ui.smartSearchFilter || 'all'; // all | active | inactive | due
+    const threshold = Number(state.sales.inactiveDays) || 60;
+
+    // Build full analytics across all sales (independent of sidebar filter so search finds EVERYTHING)
+    const fullAn = R().computeFullAnalytics(state.sales, state.sales.invoices, state.sales.quotations);
+
+    // Group clients by rep key
+    const clientsByRep = new Map();
+    fullAn.clients.forEach(c => {
+      const rk = U().repExactKey(c.rep);
+      if (!clientsByRep.has(rk)) clientsByRep.set(rk, []);
+      clientsByRep.get(rk).push(c);
+    });
+
+    // Matched Reps (search by rep name!)
+    const matchedReps = fullAn.reps.filter(r => !q || U().normalizeArabic(r.name).includes(q));
+
+    // Matched Companies across ALL reps (search by company name!)
+    const matchedCompanies = fullAn.clients
+      .filter(c => !q || U().normalizeArabic(c.client).includes(q) || U().clientKey(c.client).includes(U().clientKey(rawQ)))
+      .filter(c => statusFilter === 'all' ? true : statusFilter === 'active' ? c.isActive : statusFilter === 'inactive' ? !c.isActive : c.remaining > 0.01);
+
+    const filterClientRow = (c) => statusFilter === 'all' ? true : statusFilter === 'active' ? c.isActive : statusFilter === 'inactive' ? !c.isActive : c.remaining > 0.01;
+
+    container.innerHTML = `
+      <div class="search-hero-box">
+        <div class="flex-between flex-wrap gap-8 mb-12">
+          <div>
+            <h2 style="font-size:1.18rem;font-weight:700;margin-bottom:2px;">🔍 البحث الذكي باسم المندوب أو اسم الشركة</h2>
+            <div style="font-size:0.82rem;color:#CFE7F0;">
+              ابحث باسم <strong>المندوب</strong> ليظهر لك كل الشركات المتعامل معها مع عدد النشطة وغير النشطة — أو ابحث باسم <strong>الشركة</strong> لإظهار كل الشركات بنفس الاسم ومن يتابعها.
+            </div>
+          </div>
+          <span class="badge" style="background:rgba(255,255,255,0.16);color:#fff;">حد الخمول: ${threshold} يوم</span>
+        </div>
+        <div class="flex flex-wrap gap-8" style="align-items:center;">
+          <input type="search" id="smart-search-inp" class="form-control" style="flex:1;min-width:240px;" placeholder="اكتب اسم المندوب (مثل: أحمد محمد) أو اسم الشركة (مثل: النور)..." value="${U().esc(rawQ)}" />
+          <select id="smart-search-filter" class="form-control" style="width:170px;color:var(--text);">
+            <option value="all" ${statusFilter === 'all' ? 'selected' : ''}>كل الشركات</option>
+            <option value="active" ${statusFilter === 'active' ? 'selected' : ''}>النشطة فقط</option>
+            <option value="inactive" ${statusFilter === 'inactive' ? 'selected' : ''}>غير النشطة فقط</option>
+            <option value="due" ${statusFilter === 'due' ? 'selected' : ''}>عليها مستحق فقط</option>
+          </select>
+          ${rawQ ? '<button type="button" class="btn btn-secondary btn-sm" id="smart-search-clear">مسح البحث</button>' : ''}
+        </div>
+      </div>
+
+      ${!q ? `
+        <div class="kpi-grid">
+          <div class="kpi-card accent-navy"><div class="kpi-label">إجمالي مسؤولي المبيعات</div><div class="kpi-value">${fullAn.reps.length}</div></div>
+          <div class="kpi-card accent-teal"><div class="kpi-label">إجمالي الشركات / العملاء</div><div class="kpi-value">${fullAn.clients.length}</div></div>
+          <div class="kpi-card accent-emerald"><div class="kpi-label">الشركات النشطة</div><div class="kpi-value text-success">${fullAn.clients.filter(c => c.isActive).length}</div></div>
+          <div class="kpi-card accent-amber"><div class="kpi-label">الشركات غير النشطة (خاملة)</div><div class="kpi-value text-warning">${fullAn.clients.filter(c => !c.isActive).length}</div></div>
+        </div>
+      ` : ''}
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">نتائج مسؤولي المبيعات (${matchedReps.length})</div>
+          <div class="form-hint">يُظهر كل الشركات المتعامل معها كل مندوب مع عدد النشطة وغير النشطة</div>
+        </div>
+        <div class="card-body">
+          ${matchedReps.length === 0 ? '<div class="empty-state" style="padding:18px;">لا يوجد مندوب مطابق للبحث.</div>' :
+            matchedReps.map(r => {
+              const allC = clientsByRep.get(r.key) || [];
+              const activeCnt = allC.filter(c => c.isActive).length;
+              const inactiveCnt = allC.filter(c => !c.isActive).length;
+              const shownC = allC.filter(filterClientRow);
+              const dueOnlyM = allC.filter(c => c.remaining > 0.01).reduce((s, c) => s + U().toMinor(c.remaining), 0);
+              return `
+                <div class="search-rep-card">
+                  <div class="search-rep-head">
+                    <div>
+                      <div style="font-size:1.05rem;font-weight:700;color:var(--navy);">${U().esc(r.name)}</div>
+                      <div class="flex flex-wrap gap-6" style="margin-top:5px;">
+                        <span class="badge badge-info">إجمالي الشركات: ${allC.length}</span>
+                        <span class="badge badge-success">✓ نشطة: ${activeCnt}</span>
+                        <span class="badge badge-warning">⚠ غير نشطة: ${inactiveCnt}</span>
+                        <span class="badge badge-muted">صافي البيع: ${U().fmtMoney(r.netSales, cur)}</span>
+                        <span class="badge badge-danger">المستحق فقط: ${U().fmtMoney(U().fromMinor(dueOnlyM), cur)}</span>
+                      </div>
+                    </div>
+                    <button type="button" class="btn btn-primary btn-sm" data-sr-print-rep="${U().esc(r.name)}">طباعة باسم المندوب</button>
+                  </div>
+                  <div class="table-wrap">
+                    <table class="data-table">
+                      <thead><tr><th>اسم الشركة / العميل</th><th class="num">الفواتير</th><th class="num">صافي البيع</th><th class="num">المحصل</th><th class="num">المستحق</th><th>آخر فاتورة</th><th>الحالة</th></tr></thead>
+                      <tbody>
+                        ${shownC.length === 0 ? '<tr><td colspan="7" style="text-align:center;padding:14px;color:var(--text-muted);">لا توجد شركات مطابقة لهذا الفلتر.</td></tr>' :
+                          shownC.map(c => `<tr>
+                            <td class="fw-600">${U().esc(c.client)}</td>
+                            <td class="num">${c.invCount}</td>
+                            <td class="num">${U().fmtNum(c.netSales)}</td>
+                            <td class="num text-success">${U().fmtNum(c.paid)}</td>
+                            <td class="num fw-700 ${c.remaining > 0.01 ? 'text-danger' : 'text-success'}">${c.remaining > 0.01 ? U().fmtNum(c.remaining) : '0.00'}</td>
+                            <td class="num" style="text-align:right;">${U().esc(c.lastDate || '-')}</td>
+                            <td>${c.isActive ? '<span class="badge badge-success">نشطة</span>' : `<span class="badge badge-warning">غير نشطة (${c.daysInactive}ي)</span>`}</td>
+                          </tr>`).join('')}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+        </div>
+      </div>
+
+      ${q ? `
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">نتائج البحث باسم الشركة / العميل (${matchedCompanies.length})</div>
+            <div class="form-hint">يعرض جميع الشركات المطابقة للاسم (ولو تكرر بنفس الاسم مع أكثر من مندوب)</div>
+          </div>
+          <div class="card-body p-0">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>اسم الشركة / العميل</th><th>مسؤول المبيعات</th><th class="num">الفواتير</th><th class="num">صافي البيع</th><th class="num">المحصل</th><th class="num">المستحق</th><th>آخر فاتورة</th><th>الحالة</th></tr></thead>
+                <tbody>
+                  ${matchedCompanies.length === 0 ? '<tr><td colspan="8" style="text-align:center;padding:20px;color:var(--text-muted);">لا توجد شركات مطابقة للاسم.</td></tr>' :
+                    matchedCompanies.map(c => `<tr>
+                      <td class="fw-700 text-navy">${U().esc(c.client)}</td>
+                      <td>${U().esc(c.rep)}</td>
+                      <td class="num">${c.invCount}</td>
+                      <td class="num">${U().fmtNum(c.netSales)}</td>
+                      <td class="num text-success">${U().fmtNum(c.paid)}</td>
+                      <td class="num fw-700 ${c.remaining > 0.01 ? 'text-danger' : 'text-success'}">${c.remaining > 0.01 ? U().fmtNum(c.remaining) : '0.00'}</td>
+                      <td class="num" style="text-align:right;">${U().esc(c.lastDate || '-')}</td>
+                      <td>${c.isActive ? '<span class="badge badge-success">نشطة</span>' : `<span class="badge badge-warning">غير نشطة (${c.daysInactive}ي)</span>`}</td>
+                    </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ` : ''}
+    `;
+
+    const inp = container.querySelector('#smart-search-inp');
+    inp.addEventListener('input', () => {
+      const pos = inp.selectionStart;
+      ctx.ui.smartSearchQuery = inp.value;
+      ctx.render();
+      const next = document.getElementById('smart-search-inp');
+      if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch {} }
+    });
+    container.querySelector('#smart-search-filter').addEventListener('change', e => {
+      ctx.ui.smartSearchFilter = e.target.value;
+      ctx.render();
+    });
+    const clr = container.querySelector('#smart-search-clear');
+    if (clr) clr.addEventListener('click', () => { ctx.ui.smartSearchQuery = ''; ctx.render(); });
+    container.querySelectorAll('[data-sr-print-rep]').forEach(b => b.addEventListener('click', () => {
+      openSalesPrint(ctx, [b.dataset.srPrintRep], 'sales-invoices');
+    }));
+  }
+
   global.CrcSalesUI = {
     renderSalesDash,
+    renderSalesSearch,
     renderSalesReps,
     renderSalesMerge,
     renderSalesQuotes,
