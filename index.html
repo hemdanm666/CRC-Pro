@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CRC Pro | النظام المالي المتكامل المطور — المبيعات والمناديب ودمج الأسماء</title>
-  <meta name="description" content="نسخة مطورة عالية الدقة من نظام CRC المالي المتكامل مع محرك دمج أسماء المناديب الذكي وقواعد التوحيد الدائمة وتقارير دقيقة وتصميم طباعة فخم يبرز اسم المندوب المحدد." />
+  <title>MA PRO | النظام المالي المتكامل المطور</title>
+  <meta name="description" content="MA PRO - نسخة مطورة عالية الدقة من نظام CRC المالي المتكامل مع محرك دمج أسماء المناديب الذكي وقواعد التوحيد الدائمة وتقارير دقيقة وتصميم طباعة فخم يبرز اسم المندوب المحدد." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -12,7 +12,7 @@
   <meta name="theme-color" content="#0B253C" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="MA CRC Pro" />
+  <meta name="apple-mobile-web-app-title" content="MA PRO" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
@@ -96,7 +96,7 @@
 
       <div class="sidebar-footer">
         <span>حفظ تلقائي محلي</span>
-        <span class="ver-pill">CRC Pro v3</span>
+        <span class="ver-pill">MA PRO v4</span>
       </div>
     </aside>
 
@@ -124,7 +124,7 @@
       <!-- Persistent Sales Filter Bar with Rep Selector & Live Print Banner Indicator -->
       <div id="sales-filter-bar" class="sales-filter-bar">
         <div class="sf-group">
-          <span class="sf-label">مسؤول المبيعات (للتحليل والطباعة)</span>
+          <span class="sf-label">مسؤول المبيعات (تحديد متعدد للتحليل والطباعة)</span>
           <div id="rep-picker" class="rep-picker">
             <button type="button" id="rep-picker-btn" class="rep-picker-btn">
               <span id="rep-picker-label">جميع المناديب</span>
@@ -132,12 +132,16 @@
             </button>
             <div id="rep-picker-menu" class="rep-picker-menu">
               <div class="rep-picker-head">
-                <input type="search" id="rep-picker-search" class="form-control input-sm" placeholder="ابحث عن اسم المندوب..." />
+                <input type="search" id="rep-picker-search" class="form-control input-sm" placeholder="ابحث عن اسم المندوب..." autocomplete="off" />
+                <div class="flex-between gap-6">
+                  <button type="button" id="rep-picker-select-all" class="btn btn-secondary btn-xs" style="flex:1;">تحديد الكل المعروض</button>
+                  <button type="button" id="rep-picker-clear" class="btn btn-ghost btn-xs" style="flex:1;">إلغاء التحديد</button>
+                </div>
               </div>
               <div id="rep-picker-list" class="rep-picker-list"></div>
               <div class="rep-picker-foot">
-                <span>اختر مندوبًا ليظهر اسمه بالطباعة</span>
-                <button type="button" id="rep-picker-clear" class="btn btn-ghost btn-xs">عرض الكل</button>
+                <span id="rep-picker-count-label">المعروض: الكل</span>
+                <button type="button" id="rep-picker-apply" class="btn btn-primary btn-xs">تم / تطبيق</button>
               </div>
             </div>
           </div>

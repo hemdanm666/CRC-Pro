@@ -1,7 +1,7 @@
 /* ============================================================================
-   CRC Pro - Overview, Suppliers (Full CRUD + CSV Import + Reports),
-   Custody V2 (Full CRUD + Categories Manager + Custodians Manager + CSV),
-   and Settings (CRC-Backup Compatible + App Icon)
+   MA PRO - Overview, Suppliers (Full CRUD + Clear Data + CSV Import + Print),
+   Custody V2 (Split Income/Expense Columns + Period Statement + Per-Person PIN
+   + Full Categories & Custodians CRUD), and Settings (CRC-Backup Compatible)
    ============================================================================ */
 
 (function (global) {
@@ -10,6 +10,18 @@
   const U = () => global.CrcUtils;
   const R = () => global.CrcRepEngine;
   const P = () => global.CrcPrint;
+
+  // Deterministic lightweight hash for local convenience PIN locking
+  function hashPin(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return `pin_${(h >>> 0).toString(16)}`;
+  }
 
   // ---------- Exact Supplier Aggregation ----------
   function computeSuppliers(state, fromDate = '', toDate = '') {
@@ -95,7 +107,7 @@
           <div class="kpi-grid" style="margin-bottom:0;">
             <div class="kpi-card accent-navy"><div class="kpi-label">صافي المبيعات</div><div class="kpi-value">${U().fmtMoney(sm.netSales, cur)}</div><div class="kpi-sub"><span>${sm.invoiceCount} فاتورة</span></div></div>
             <div class="kpi-card accent-emerald"><div class="kpi-label">إجمالي المحصل</div><div class="kpi-value text-success">${U().fmtMoney(sm.totalPaid, cur)}</div><div class="kpi-sub"><span>${U().fmtPct(sm.collectionRate)}</span></div></div>
-            <div class="kpi-card accent-crimson"><div class="kpi-label">المستحق على العملاء</div><div class="kpi-value text-danger">${U().fmtMoney(sm.totalRemainingDueOnly !== undefined ? sm.totalRemainingDueOnly : sm.totalRemaining, cur)}</div><div class="kpi-sub"><span>متأخر: ${U().fmtNum(sm.overdueAmount)}</span></div></div>
+            <div class="kpi-card accent-crimson"><div class="kpi-label">المستحق على العملاء</div><div class="kpi-value text-danger">${U().fmtMoney(sm.totalRemaining, cur)}</div><div class="kpi-sub"><span>متأخر: ${U().fmtNum(sm.overdueAmount)}</span></div></div>
             <div class="kpi-card accent-gold"><div class="kpi-label">عروض الأسعار</div><div class="kpi-value">${sm.quoteCount}</div><div class="kpi-sub"><span>تحويل مباشر: ${U().fmtPct(sm.qtDirectConvRate)}</span></div></div>
           </div>
         </div>
@@ -133,7 +145,7 @@
     container.querySelectorAll('[data-goto]').forEach(b => b.addEventListener('click', () => ctx.navigate(b.dataset.goto)));
   }
 
-  // ---------- 2. SUPPLIERS (FULL CRUD + CSV IMPORT + FILTERED REPORT) ----------
+  // ---------- 2. SUPPLIERS (FULL CRUD + CLEAR DATA + CSV IMPORT + FILTERED REPORT) ----------
   function renderSuppliers(container, ctx) {
     const state = ctx.getState();
     const cur = state.company.currency || 'ر.س';
@@ -172,17 +184,20 @@
           <div class="card-header">
             <div>
               <div class="card-title">استيراد ملف CSV لحركات الموردين وعمل تقرير فوري</div>
-              <div class="card-subtitle">يدعم العربية (UTF-8 / Windows-1256)، ويدعم تنسيق عمودين (مدين/مشتريات + دائن/مسدد) أو عمود واحد (المبلغ + النوع)</div>
+              <div class="card-subtitle">يدعم العربية (UTF-8 / Windows-1256)، وتنسيق عمودين (مدين/دائن) أو عمود واحد (المبلغ + النوع) — مع خيار مسح البيانات القديمة لمنع التكرار</div>
             </div>
-            <button type="button" class="btn btn-secondary btn-sm" id="sup-dl-tpl">تحميل نموذج CSV جاهز</button>
+            <div class="toolbar-group">
+              <button type="button" class="btn btn-danger-soft btn-sm" id="sup-clear-all-imp">مسح بيانات الموردين الحالية</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="sup-dl-tpl">تحميل نموذج CSV جاهز</button>
+            </div>
           </div>
           <div class="card-body">
             <div class="form-grid-3 mb-12">
               <div class="form-group">
                 <label class="form-label">وضع الاستيراد</label>
                 <select id="sup-imp-mode" class="form-control">
+                  <option value="replace" selected>مسح القديم واستيراد الجديد بالكامل (يمنع التكرار)</option>
                   <option value="append">إضافة على العمليات الحالية</option>
-                  <option value="replace">استبدال كل عمليات الموردين بالكامل</option>
                 </select>
               </div>
               <div class="form-group">
@@ -230,7 +245,7 @@
           <div class="card-body" style="padding:12px 14px;">
             <div class="toolbar" style="margin-bottom:0;">
               <div class="toolbar-group">
-                <input type="search" id="sup-search" class="form-control input-sm" style="min-width:200px;" placeholder="بحث باسم المورد أو المرجع..." value="${U().esc(ctx.ui.supSearch || '')}" />
+                <input type="search" id="sup-search" class="form-control input-sm" style="min-width:210px;" placeholder="اكتب اسم المورد أو المرجع..." value="${U().esc(ctx.ui.supSearch || '')}" autocomplete="off" />
                 <select id="sup-status" class="form-control input-sm" style="width:140px;">
                   <option value="all" ${supStatus === 'all' ? 'selected' : ''}>كل الموردين</option>
                   <option value="debt" ${supStatus === 'debt' ? 'selected' : ''}>عليهم مديونية فقط</option>
@@ -240,6 +255,7 @@
                 <input type="date" id="sup-to" class="form-control input-sm" style="width:136px;" value="${U().esc(supTo)}" title="إلى تاريخ" />
               </div>
               <div class="toolbar-group">
+                <button type="button" class="btn btn-danger-soft btn-sm" id="sup-clear-all" title="مسح جميع عمليات الموردين الحالية">مسح البيانات</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="sup-csv">تصدير Excel</button>
                 <button type="button" class="btn btn-primary btn-sm" id="sup-print">طباعة التقرير${ctx.ui.supSelectedKeys.length ? ` (${ctx.ui.supSelectedKeys.length})` : ''}</button>
                 <button type="button" class="btn btn-navy btn-sm" id="sup-add">+ عملية مورد</button>
@@ -315,10 +331,20 @@
       `}
     `;
 
-    // Tab switches
+    const clearSuppliersData = () => {
+      if (!state.suppliers.operations.length) return ctx.toast('بيانات الموردين فارغة بالفعل.', 'info');
+      if (!confirm(`تحذير: سيتم مسح جميع عمليات الموردين الحالية (${state.suppliers.operations.length} عملية) حتى تستطيع استيراد ملف جديد بدون تكرار. هل أنت متأكد؟`)) return;
+      state.suppliers.operations = [];
+      ctx.ui.supSelectedKeys = [];
+      ctx.save();
+      ctx.toast('تم مسح بيانات الموردين بنجاح — جاهز لاستيراد ملف جديد', 'success');
+      ctx.render();
+    };
+
     container.querySelectorAll('[data-sup-tab]').forEach(b => b.addEventListener('click', () => { ctx.ui.supTab = b.dataset.supTab; ctx.render(); }));
 
     if (tab === 'import') {
+      container.querySelector('#sup-clear-all-imp').addEventListener('click', clearSuppliersData);
       const guessSupFields = (headers, fmt = 'auto') => {
         const fields = [
           { key: 'supplier', label: 'اسم المورد *', re: /مورد|جهه|اسم|supplier|vendor|name/i },
@@ -399,6 +425,7 @@
         if (mode === 'replace') state.suppliers.operations = imported;
         else state.suppliers.operations.push(...imported);
         ctx.ui.pendingSupCsv = null;
+        ctx.ui.supSelectedKeys = [];
         ctx.ui.supTab = 'list';
         ctx.save();
         ctx.toast(`تم استيراد ${imported.length} حركة مورد (استبعاد ${skipped} صف)`, 'success');
@@ -407,7 +434,7 @@
       return;
     }
 
-    // List/Ops filters & actions
+    container.querySelector('#sup-clear-all').addEventListener('click', clearSuppliersData);
     container.querySelector('#sup-search').addEventListener('input', e => { ctx.ui.supSearch = e.target.value; ctx.render(); });
     container.querySelector('#sup-status').addEventListener('change', e => { ctx.ui.supStatus = e.target.value; ctx.render(); });
     container.querySelector('#sup-from').addEventListener('change', e => { ctx.ui.supFrom = e.target.value; ctx.render(); });
@@ -441,6 +468,7 @@
         reportTitle: 'تقرير أرصدة ومديونيات الموردين',
         periodLabel: (supFrom || supTo) ? `${supFrom || '...'} إلى ${supTo || '...'}` : 'كل الفترات',
         selectedReps: target.length === 1 ? [target[0].name] : [],
+        eyebrowLabel: target.length === 1 ? 'المورد' : '',
         kpis: [
           { label: 'عدد الموردين', value: U().fmtInt(target.length) },
           { label: 'إجمالي التعاملات', value: U().fmtMoney(U().fromMinor(dM), cur) },
@@ -487,7 +515,7 @@
     }));
   }
 
-  // ---------- 3. CUSTODY V2 (FULL EDIT / ADD / DELETE + CATEGORIES + CUSTODIANS) ----------
+  // ---------- 3. CUSTODY V2 (SPLIT INCOME/EXPENSE COLUMNS + PERIOD FILTER + PIN LOCK + FULL CRUD) ----------
   function renderCustody(container, ctx) {
     const state = ctx.getState();
     const cur = state.company.currency || 'ر.س';
@@ -495,85 +523,192 @@
     const cus = computeCustodySummary(state);
     const activeId = state.custody.activeCustodianId || cus.byCust[0]?.id;
     const active = cus.byCust.find(c => c.id === activeId) || cus.byCust[0];
+    const isLocked = Boolean(active && active.pinHash && !ctx.ui.unlockedCustodians?.[active.id]);
 
     const q = U().normalizeArabic(ctx.ui.cusSearch || '');
     const fType = ctx.ui.cusType || 'all';
     const fCat = ctx.ui.cusCat || 'all';
-    const txs = (state.custody.transactions || [])
-      .filter(t => !active || t.custodianId === active.id)
-      .filter(t => fType === 'all' || t.type === fType)
+    const fFrom = ctx.ui.cusFrom || '';
+    const fTo = ctx.ui.cusTo || '';
+
+    // Compute exact opening balance prior to fFrom + running balance inside selected period!
+    const allActiveTxs = (state.custody.transactions || [])
+      .filter(t => active && t.custodianId === active.id)
+      .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.id || '').localeCompare(b.id || ''));
+
+    let openBalM = U().toMinor(active?.openingBalance || 0);
+    const periodRows = [];
+    let perIncM = 0, perExpM = 0;
+
+    allActiveTxs.forEach(t => {
+      const aM = U().toMinor(t.amount);
+      if (fFrom && t.date && t.date < fFrom) {
+        openBalM += t.type === 'income' ? aM : -aM;
+        return;
+      }
+      if (fTo && t.date && t.date > fTo) return;
+      periodRows.push(t);
+    });
+
+    let runningM = openBalM;
+    const enrichedTxs = periodRows.map(t => {
+      const aM = U().toMinor(t.amount);
+      if (t.type === 'income') runningM += aM; else runningM -= aM;
+      return { ...t, runningBalance: U().fromMinor(runningM) };
+    }).filter(t => fType === 'all' || t.type === fType)
       .filter(t => fCat === 'all' || U().normalizeArabic(t.category || '') === U().normalizeArabic(fCat))
-      .filter(t => !q || U().normalizeArabic(t.party || '').includes(q) || U().normalizeArabic(t.notes || '').includes(q) || U().normalizeArabic(t.category || '').includes(q))
-      .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      .filter(t => !q || U().normalizeArabic(t.notes || '').includes(q) || U().normalizeArabic(t.category || '').includes(q) || U().normalizeArabic(t.party || '').includes(q));
+
+    const periodClosingM = runningM;
+    const isSubFiltered = fType !== 'all' || fCat !== 'all' || Boolean(q);
+    enrichedTxs.forEach(t => {
+      if (t.type === 'income') perIncM += U().toMinor(t.amount);
+      else perExpM += U().toMinor(t.amount);
+    });
 
     const expCats = state.custody.categories.expense || [];
     const incCats = state.custody.categories.income || [];
     const allCats = [...new Set([...expCats, ...incCats])];
 
+    const promptPinUnlock = (cust, onUnlocked) => {
+      ctx.openModal({
+        title: `🔒 إدخال كلمة سر العهدة: ${cust.name}`,
+        size: 'modal-sm',
+        bodyHtml: `<div class="form-group"><label class="form-label">كلمة السر الخاصة بالعهدة</label><input type="password" id="unlock-pin-inp" class="form-control" placeholder="أدخل كلمة السر..." autofocus /></div>`,
+        footerHtml: `<button type="button" class="btn btn-secondary" data-close-modal>إلغاء</button><button type="button" class="btn btn-primary" id="unlock-pin-btn">فتح العهدة</button>`,
+        onMount: (modal) => {
+          const go = () => {
+            const val = modal.querySelector('#unlock-pin-inp').value;
+            if (hashPin(val) === cust.pinHash) {
+              ctx.ui.unlockedCustodians[cust.id] = true;
+              ctx.closeModal();
+              ctx.toast(`تم فتح العهدة «${cust.name}» بنجاح`, 'success');
+              onUnlocked();
+            } else {
+              ctx.toast('كلمة السر غير صحيحة!', 'error');
+            }
+          };
+          modal.querySelector('#unlock-pin-btn').addEventListener('click', go);
+          modal.querySelector('#unlock-pin-inp').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+        }
+      });
+    };
+
     container.innerHTML = `
       <div class="tabs">
-        <button type="button" class="tab-btn ${tab === 'ledger' ? 'active' : ''}" data-cus-tab="ledger">كشف العهدة والحركات</button>
+        <button type="button" class="tab-btn ${tab === 'ledger' ? 'active' : ''}" data-cus-tab="ledger">كشف العهدة (إيراد / مصروف)</button>
         <button type="button" class="tab-btn ${tab === 'categories' ? 'active' : ''}" data-cus-tab="categories">إدارة البنود والتصنيفات (${expCats.length + incCats.length})</button>
-        <button type="button" class="tab-btn ${tab === 'people' ? 'active' : ''}" data-cus-tab="people">إدارة الأشخاص والعهد (${cus.byCust.length})</button>
+        <button type="button" class="tab-btn ${tab === 'people' ? 'active' : ''}" data-cus-tab="people">الأشخاص والعهد وكلمات السر (${cus.byCust.length})</button>
       </div>
 
       ${tab === 'ledger' ? `
         <div class="kpi-grid">
           ${cus.byCust.map(c => `
             <div class="kpi-card ${c.id === active?.id ? 'accent-teal' : 'accent-navy'} clickable" data-pick-cust="${U().esc(c.id)}">
-              <div class="kpi-label">${U().esc(c.name)} ${c.id === active?.id ? '<span class="badge badge-teal">نشطة</span>' : ''}</div>
-              <div class="kpi-value ${c.balance >= 0 ? 'text-teal' : 'text-danger'}">${U().fmtMoney(c.balance, cur)}</div>
-              <div class="kpi-sub"><span>وارد: ${U().fmtNum(c.income)}</span><span>مصروف: ${U().fmtNum(c.expense)}</span></div>
+              <div class="kpi-label">${c.pinHash ? '🔒 ' : ''}${U().esc(c.name)} ${c.id === active?.id ? '<span class="badge badge-teal">نشطة</span>' : ''}</div>
+              <div class="kpi-value ${c.balance >= 0 ? 'text-teal' : 'text-danger'}">${c.pinHash && !ctx.ui.unlockedCustodians?.[c.id] ? '••••••' : U().fmtMoney(c.balance, cur)}</div>
+              <div class="kpi-sub"><span>${c.pinHash ? (ctx.ui.unlockedCustodians?.[c.id] ? 'مفتوحة' : 'محمية بكلمة سر') : `وارد: ${U().fmtNum(c.income)}`}</span></div>
             </div>
           `).join('')}
         </div>
 
-        <div class="toolbar">
-          <div class="toolbar-group">
-            <input type="search" id="cus-q" class="form-control input-sm" style="width:185px;" placeholder="بحث بالبند / الجهة / البيان..." value="${U().esc(ctx.ui.cusSearch || '')}" />
-            <select id="cus-type" class="form-control input-sm" style="width:120px;">
-              <option value="all" ${fType === 'all' ? 'selected' : ''}>كل الحركات</option>
-              <option value="expense" ${fType === 'expense' ? 'selected' : ''}>مصروفات</option>
-              <option value="income" ${fType === 'income' ? 'selected' : ''}>إيراد / تغذية</option>
-            </select>
-            <select id="cus-cat" class="form-control input-sm" style="width:155px;">
-              <option value="all" ${fCat === 'all' ? 'selected' : ''}>جميع البنود</option>
-              ${allCats.map(ct => `<option value="${U().esc(ct)}" ${fCat === ct ? 'selected' : ''}>${U().esc(ct)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="toolbar-group">
-            <button type="button" class="btn btn-secondary btn-sm" id="cus-csv">تصدير CSV</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="cus-print">طباعة الكشف</button>
-            <button type="button" class="btn btn-primary btn-sm" id="cus-add-tx">+ حركة جديدة</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-body p-0">
-            <div class="table-wrap">
-              <table class="data-table">
-                <thead><tr><th>التاريخ</th><th>النوع</th><th>البند / التصنيف</th><th>الجهة</th><th class="num">المبلغ</th><th>ملاحظات</th><th class="center">تعديل / حذف</th></tr></thead>
-                <tbody>
-                  ${txs.length === 0 ? '<tr><td colspan="7" class="empty-state">لا توجد حركات مطابقة على هذه العهدة.</td></tr>' :
-                    txs.map(t => `<tr>
-                      <td class="num" style="text-align:right;">${U().esc(t.date)}</td>
-                      <td>${t.type === 'income' ? '<span class="badge badge-success">إيراد / تغذية</span>' : '<span class="badge badge-danger">مصروف</span>'}</td>
-                      <td class="fw-600">${U().esc(t.category || '-')}</td>
-                      <td>${U().esc(t.party || '-')}</td>
-                      <td class="num fw-700 ${t.type === 'income' ? 'text-success' : 'text-danger'}">${U().fmtMoney(t.amount, cur)}</td>
-                      <td>${U().esc(t.notes || '')}</td>
-                      <td class="center">
-                        <div class="action-btns">
-                          <button type="button" class="btn btn-secondary btn-xs" data-edit-tx="${U().esc(t.id)}">تعديل</button>
-                          <button type="button" class="btn btn-danger-soft btn-xs" data-del-tx="${U().esc(t.id)}">حذف</button>
-                        </div>
-                      </td>
-                    </tr>`).join('')}
-                </tbody>
-              </table>
+        ${isLocked ? `
+          <div class="card">
+            <div class="card-body empty-state" style="padding:46px 20px;">
+              <div style="font-size:2.2rem;margin-bottom:8px;">🔒</div>
+              <h3 class="text-navy" style="margin-bottom:6px;">العهدة «${U().esc(active.name)}» محمية بكلمة سر</h3>
+              <p class="fs-sm text-muted mb-16">أدخل كلمة السر لعرض الحركات وكشف الحساب أو التعديل عليها.</p>
+              <button type="button" class="btn btn-primary" id="btn-unlock-active">إدخال كلمة السر وفتح العهدة</button>
             </div>
           </div>
-        </div>
+        ` : `
+          <div class="kpi-grid">
+            <div class="kpi-card accent-navy"><div class="kpi-label">رصيد أول الفترة ${fFrom ? `(${fFrom})` : ''}</div><div class="kpi-value">${U().fmtMoney(U().fromMinor(openBalM), cur)}</div></div>
+            <div class="kpi-card accent-emerald"><div class="kpi-label">${isSubFiltered ? 'الإيرادات (المفلترة)' : 'إجمالي الإيرادات / التغذية'}</div><div class="kpi-value text-success">${U().fmtMoney(U().fromMinor(perIncM), cur)}</div></div>
+            <div class="kpi-card accent-crimson"><div class="kpi-label">${isSubFiltered ? 'المصروفات (المفلترة)' : 'إجمالي المصروفات'}</div><div class="kpi-value text-danger">${U().fmtMoney(U().fromMinor(perExpM), cur)}</div></div>
+            <div class="kpi-card accent-teal"><div class="kpi-label">${isSubFiltered ? 'الرصيد الختامي للفترة' : 'الرصيد الختامي'}</div><div class="kpi-value text-teal">${U().fmtMoney(U().fromMinor(periodClosingM), cur)}</div></div>
+          </div>
+
+          <div class="card mb-12">
+            <div class="card-body" style="padding:12px 14px;">
+              <div class="toolbar" style="margin-bottom:0;">
+                <div class="toolbar-group">
+                  <input type="search" id="cus-q" class="form-control input-sm" style="width:165px;" placeholder="بحث بالبند أو البيان..." value="${U().esc(ctx.ui.cusSearch || '')}" autocomplete="off" />
+                  <select id="cus-type" class="form-control input-sm" style="width:118px;">
+                    <option value="all" ${fType === 'all' ? 'selected' : ''}>الكل</option>
+                    <option value="income" ${fType === 'income' ? 'selected' : ''}>إيراد فقط</option>
+                    <option value="expense" ${fType === 'expense' ? 'selected' : ''}>مصروف فقط</option>
+                  </select>
+                  <select id="cus-cat" class="form-control input-sm" style="width:140px;">
+                    <option value="all" ${fCat === 'all' ? 'selected' : ''}>جميع البنود</option>
+                    ${allCats.map(ct => `<option value="${U().esc(ct)}" ${fCat === ct ? 'selected' : ''}>${U().esc(ct)}</option>`).join('')}
+                  </select>
+                  <input type="date" id="cus-from" class="form-control input-sm" style="width:132px;" value="${U().esc(fFrom)}" title="كشف حساب من تاريخ" />
+                  <input type="date" id="cus-to" class="form-control input-sm" style="width:132px;" value="${U().esc(fTo)}" title="كشف حساب إلى تاريخ" />
+                  ${(fFrom || fTo) ? '<button type="button" class="btn btn-ghost btn-xs" id="cus-clear-dates">كل الفترات</button>' : ''}
+                </div>
+                <div class="toolbar-group">
+                  <button type="button" class="btn btn-success-soft btn-sm" id="cus-add-inc">+ إضافة إيراد</button>
+                  <button type="button" class="btn btn-danger-soft btn-sm" id="cus-add-exp">+ إضافة مصروف</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="cus-csv">Excel</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="cus-print">طباعة كشف الحساب</button>
+                  ${active?.pinHash ? '<button type="button" class="btn btn-ghost btn-xs" id="cus-lock-now" title="قفل العهدة الآن">🔒 قفل</button>' : ''}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-body p-0">
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>التاريخ</th>
+                      <th>البند / التصنيف</th>
+                      <th>البيان / ملاحظات</th>
+                      <th class="num" style="background:var(--emerald-soft);color:var(--emerald);">إيراد / تغذية</th>
+                      <th class="num" style="background:var(--crimson-soft);color:var(--crimson);">مصروف</th>
+                      <th class="num">الرصيد</th>
+                      <th class="center">تعديل / حذف</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr style="background:var(--bg-muted);font-weight:700;">
+                      <td colspan="5">رصيد أول الفترة ${fFrom ? `قبل ${U().esc(fFrom)}` : '(الافتتاحي)'}</td>
+                      <td class="num">${U().fmtNum(U().fromMinor(openBalM))}</td>
+                      <td></td>
+                    </tr>
+                    ${enrichedTxs.length === 0 ? '<tr><td colspan="7" class="empty-state">لا توجد حركات في هذه الفترة.</td></tr>' :
+                      enrichedTxs.map(t => `<tr>
+                        <td class="num" style="text-align:right;">${U().esc(t.date)}</td>
+                        <td class="fw-600">${U().esc(t.category || '-')}</td>
+                        <td>${U().esc(t.notes || '-')}</td>
+                        <td class="num fw-700 text-success" style="background:rgba(11,122,77,0.03);">${t.type === 'income' ? U().fmtNum(t.amount) : '-'}</td>
+                        <td class="num fw-700 text-danger" style="background:rgba(184,50,50,0.03);">${t.type === 'expense' ? U().fmtNum(t.amount) : '-'}</td>
+                        <td class="num fw-700">${U().fmtNum(t.runningBalance)}</td>
+                        <td class="center">
+                          <div class="action-btns">
+                            <button type="button" class="btn btn-secondary btn-xs" data-edit-tx="${U().esc(t.id)}">تعديل</button>
+                            <button type="button" class="btn btn-danger-soft btn-xs" data-del-tx="${U().esc(t.id)}">حذف</button>
+                          </div>
+                        </td>
+                      </tr>`).join('')}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td colspan="3">الإجمالي والرصيد الختامي${isSubFiltered ? ' للفترة' : ''} (${enrichedTxs.length} حركة)</td>
+                      <td class="num text-success">${U().fmtNum(U().fromMinor(perIncM))}</td>
+                      <td class="num text-danger">${U().fmtNum(U().fromMinor(perExpM))}</td>
+                      <td class="num text-teal">${U().fmtMoney(U().fromMinor(periodClosingM), cur)}</td>
+                      <td></td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          </div>
+        `}
       ` : tab === 'categories' ? `
         <div class="grid-2">
           <div class="card">
@@ -622,25 +757,24 @@
         </div>
       ` : `
         <div class="toolbar">
-          <div class="toolbar-group"><span class="form-hint">يمكنك إضافة، تعديل، أو حذف أي شخص أو عهدة وتعديل الرصيد الافتتاحي بحرية كاملة.</span></div>
+          <div class="toolbar-group"><span class="form-hint">يمكنك تعيين كلمة سر خاصة لكل شخص/عهدة لحماية كشف حسابها وتعديلاتها.</span></div>
           <div class="toolbar-group"><button type="button" class="btn btn-primary btn-sm" id="cus-add-person">+ إضافة عهدة / شخص جديد</button></div>
         </div>
         <div class="card">
           <div class="card-body p-0">
             <div class="table-wrap">
               <table class="data-table">
-                <thead><tr><th>اسم العهدة / الشخص</th><th>الدور / القسم</th><th class="num">الافتتاحي</th><th class="num">الإيرادات</th><th class="num">المصروفات</th><th class="num">الرصيد المتاح</th><th class="center">إجراءات</th></tr></thead>
+                <thead><tr><th>اسم العهدة / الشخص</th><th>الحماية</th><th>الدور / القسم</th><th class="num">الافتتاحي</th><th class="num">الرصيد المتاح</th><th class="center">إجراءات</th></tr></thead>
                 <tbody>
                   ${cus.byCust.map(c => `<tr>
                     <td class="fw-700 text-navy">${U().esc(c.name)} ${c.id === active?.id ? '<span class="badge badge-teal">نشطة</span>' : ''}</td>
+                    <td>${c.pinHash ? '<span class="badge badge-gold">🔒 محمية بكلمة سر</span>' : '<span class="badge badge-muted">بدون كلمة سر</span>'}</td>
                     <td>${U().esc([c.role, c.department].filter(Boolean).join(' • ') || '-')}</td>
                     <td class="num">${U().fmtNum(c.openingBalance || 0)}</td>
-                    <td class="num text-success">${U().fmtNum(c.income)}</td>
-                    <td class="num text-danger">${U().fmtNum(c.expense)}</td>
-                    <td class="num fw-700 ${c.balance >= 0 ? 'text-teal' : 'text-danger'}">${U().fmtMoney(c.balance, cur)}</td>
+                    <td class="num fw-700 ${c.balance >= 0 ? 'text-teal' : 'text-danger'}">${c.pinHash && !ctx.ui.unlockedCustodians?.[c.id] ? '••••••' : U().fmtMoney(c.balance, cur)}</td>
                     <td class="center">
                       <div class="action-btns">
-                        <button type="button" class="btn btn-secondary btn-xs" data-edit-person="${U().esc(c.id)}">تعديل</button>
+                        <button type="button" class="btn btn-secondary btn-xs" data-edit-person="${U().esc(c.id)}">تعديل / كلمة سر</button>
                         <button type="button" class="btn btn-danger-soft btn-xs" data-del-person="${U().esc(c.id)}">حذف</button>
                       </div>
                     </td>
@@ -655,24 +789,24 @@
 
     container.querySelectorAll('[data-cus-tab]').forEach(b => b.addEventListener('click', () => { ctx.ui.cusTab = b.dataset.cusTab; ctx.render(); }));
 
-    const openTxModal = (editTx = null) => {
-      const defType = editTx?.type || 'expense';
+    // Add / Edit Transaction Modal (NO "الجهة / المستفيد" field as requested!)
+    const openTxModal = (editTx = null, defaultType = 'expense') => {
+      const defType = editTx?.type || defaultType;
       const buildCatOpts = (tp, selVal = '') => {
         const list = tp === 'income' ? incCats : expCats;
         return list.map(ct => `<option value="${U().esc(ct)}" ${ct === selVal ? 'selected' : ''}>${U().esc(ct)}</option>`).join('');
       };
       ctx.openModal({
-        title: editTx ? 'تعديل حركة العهدة' : `إضافة حركة على ${active?.name || 'العهدة'}`,
+        title: editTx ? 'تعديل حركة العهدة' : (defType === 'income' ? `إضافة إيراد / تغذية — ${active?.name || ''}` : `إضافة مصروف — ${active?.name || ''}`),
         bodyHtml: `<div class="form-grid">
-          <div class="form-group"><label class="form-label">النوع</label><select id="tx-type" class="form-control"><option value="expense" ${defType === 'expense' ? 'selected' : ''}>مصروف</option><option value="income" ${defType === 'income' ? 'selected' : ''}>إيراد / تغذية</option></select></div>
+          <div class="form-group"><label class="form-label">النوع</label><select id="tx-type" class="form-control"><option value="income" ${defType === 'income' ? 'selected' : ''}>إيراد / تغذية (جانب الإيراد)</option><option value="expense" ${defType === 'expense' ? 'selected' : ''}>مصروف (جانب المصروف)</option></select></div>
           <div class="form-group"><label class="form-label">التاريخ</label><input type="date" id="tx-date" class="form-control" value="${U().esc(editTx?.date || U().todayISO())}" /></div>
           <div class="form-group"><label class="form-label">البند / التصنيف</label><select id="tx-cat-sel" class="form-control">${buildCatOpts(defType, editTx?.category || '')}</select></div>
           <div class="form-group"><label class="form-label">أو اكتب بندًا جديدًا</label><input type="text" id="tx-cat-new" class="form-control" placeholder="اختياري — يُضاف تلقائيًا للبنود" /></div>
           <div class="form-group"><label class="form-label">المبلغ *</label><input type="number" step="0.01" id="tx-amt" class="form-control num" value="${editTx?.amount || ''}" /></div>
-          <div class="form-group"><label class="form-label">الجهة / المستفيد</label><input type="text" id="tx-party" class="form-control" value="${U().esc(editTx?.party || '')}" /></div>
-          <div class="form-group span-2"><label class="form-label">ملاحظات / بيان</label><input type="text" id="tx-notes" class="form-control" value="${U().esc(editTx?.notes || '')}" /></div>
+          <div class="form-group"><label class="form-label">ملاحظات / البيان</label><input type="text" id="tx-notes" class="form-control" value="${U().esc(editTx?.notes || '')}" placeholder="تفاصيل الحركة..." /></div>
         </div>`,
-        footerHtml: `<button type="button" class="btn btn-secondary" data-close-modal>إلغاء</button><button type="button" class="btn btn-primary" id="tx-save">${editTx ? 'حفظ التعديلات' : 'إضافة الحركة'}</button>`,
+        footerHtml: `<button type="button" class="btn btn-secondary" data-close-modal>إلغاء</button><button type="button" class="btn btn-primary" id="tx-save">${editTx ? 'حفظ التعديلات' : 'حفظ الحركة'}</button>`,
         onMount: (modal) => {
           const tpSel = modal.querySelector('#tx-type');
           const catSel = modal.querySelector('#tx-cat-sel');
@@ -687,7 +821,7 @@
               const targetList = tp === 'income' ? state.custody.categories.income : state.custody.categories.expense;
               if (!targetList.some(x => U().normalizeArabic(x) === U().normalizeArabic(customCat))) targetList.push(customCat);
             }
-            const data = { date: modal.querySelector('#tx-date').value, type: tp, category, party: modal.querySelector('#tx-party').value.trim(), amount, notes: modal.querySelector('#tx-notes').value.trim() };
+            const data = { date: modal.querySelector('#tx-date').value, type: tp, category, amount, notes: modal.querySelector('#tx-notes').value.trim() };
             if (editTx) Object.assign(editTx, data);
             else state.custody.transactions.push({ id: U().uid('tx'), custodianId: active.id, ...data });
             ctx.save(); ctx.closeModal(); ctx.toast(editTx ? 'تم تعديل الحركة بنجاح' : 'تمت إضافة الحركة بنجاح', 'success'); ctx.render();
@@ -698,7 +832,7 @@
 
     const openPersonModal = (editCust = null) => {
       ctx.openModal({
-        title: editCust ? `تعديل بيانات العهدة: ${editCust.name}` : 'إنشاء عهدة / أمين عهدة جديد',
+        title: editCust ? `تعديل بيانات وكلمة سر العهدة: ${editCust.name}` : 'إنشاء عهدة / أمين عهدة جديد',
         bodyHtml: `<div class="form-grid">
           <div class="form-group"><label class="form-label">الاسم *</label><input type="text" id="cp-name" class="form-control" value="${U().esc(editCust?.name || '')}" /></div>
           <div class="form-group"><label class="form-label">الوظيفة / الصفة</label><input type="text" id="cp-role" class="form-control" value="${U().esc(editCust?.role || '')}" /></div>
@@ -706,11 +840,18 @@
           <div class="form-group"><label class="form-label">تاريخ الافتتاح</label><input type="date" id="cp-date" class="form-control" value="${U().esc(editCust?.openingDate || U().todayISO())}" /></div>
           <div class="form-group"><label class="form-label">القسم</label><input type="text" id="cp-dept" class="form-control" value="${U().esc(editCust?.department || '')}" /></div>
           <div class="form-group"><label class="form-label">الهاتف</label><input type="text" id="cp-phone" class="form-control" value="${U().esc(editCust?.phone || '')}" /></div>
+          <div class="form-group span-2">
+            <label class="form-label">كلمة سر خاصة بهذه العهدة ${editCust?.pinHash ? '(اتركها فارغة للإبقاء على الحالية)' : '(اختياري)'}</label>
+            <input type="password" id="cp-pin" class="form-control" placeholder="أدخل كلمة سر أو رقم سري..." autocomplete="new-password" />
+          </div>
+          ${editCust?.pinHash ? `<div class="form-group span-2"><label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:0.84rem;"><input type="checkbox" id="cp-remove-pin" style="accent-color:var(--crimson);" /><span>إزالة كلمة السر من هذه العهدة</span></label></div>` : ''}
         </div>`,
         footerHtml: `<button type="button" class="btn btn-secondary" data-close-modal>إلغاء</button><button type="button" class="btn btn-primary" id="cp-save">${editCust ? 'حفظ التعديل' : 'إنشاء'}</button>`,
         onMount: (modal) => modal.querySelector('#cp-save').addEventListener('click', () => {
           const name = U().cleanDisplay(modal.querySelector('#cp-name').value);
           if (!name) return ctx.toast('أدخل اسم العهدة', 'error');
+          const pinInput = modal.querySelector('#cp-pin').value.trim();
+          const removePin = modal.querySelector('#cp-remove-pin')?.checked;
           const data = {
             name,
             role: modal.querySelector('#cp-role').value.trim(),
@@ -719,11 +860,16 @@
             department: modal.querySelector('#cp-dept').value.trim(),
             phone: modal.querySelector('#cp-phone').value.trim()
           };
+          if (removePin) data.pinHash = '';
+          else if (pinInput) data.pinHash = hashPin(pinInput);
+          else if (editCust?.pinHash) data.pinHash = editCust.pinHash;
+
           if (editCust) Object.assign(editCust, data);
           else {
             const id = U().uid('cust');
             state.custody.custodians.push({ id, ...data });
             state.custody.activeCustodianId = id;
+            if (data.pinHash) ctx.ui.unlockedCustodians[id] = true;
           }
           ctx.save(); ctx.closeModal(); ctx.toast(editCust ? 'تم تعديل العهدة بنجاح' : 'تمت إضافة العهدة بنجاح', 'success'); ctx.render();
         })
@@ -731,33 +877,74 @@
     };
 
     if (tab === 'ledger') {
-      container.querySelectorAll('[data-pick-cust]').forEach(el => el.addEventListener('click', () => { state.custody.activeCustodianId = el.dataset.pickCust; ctx.save(); ctx.render(); }));
-      container.querySelector('#cus-q').addEventListener('input', e => { ctx.ui.cusSearch = e.target.value; ctx.render(); });
-      container.querySelector('#cus-type').addEventListener('change', e => { ctx.ui.cusType = e.target.value; ctx.render(); });
-      container.querySelector('#cus-cat').addEventListener('change', e => { ctx.ui.cusCat = e.target.value; ctx.render(); });
-      container.querySelector('#cus-add-tx').addEventListener('click', () => openTxModal(null));
-      container.querySelectorAll('[data-edit-tx]').forEach(b => b.addEventListener('click', () => {
-        const tx = state.custody.transactions.find(t => t.id === b.dataset.editTx);
-        if (tx) openTxModal(tx);
+      container.querySelectorAll('[data-pick-cust]').forEach(el => el.addEventListener('click', () => {
+        const cid = el.dataset.pickCust;
+        const cObj = state.custody.custodians.find(x => x.id === cid);
+        state.custody.activeCustodianId = cid;
+        ctx.save();
+        if (cObj && cObj.pinHash && !ctx.ui.unlockedCustodians?.[cid]) {
+          promptPinUnlock(cObj, () => ctx.render());
+        } else {
+          ctx.render();
+        }
       }));
-      container.querySelectorAll('[data-del-tx]').forEach(b => b.addEventListener('click', () => {
-        if (!confirm('هل تريد حذف هذه الحركة نهائيًا؟')) return;
-        state.custody.transactions = state.custody.transactions.filter(t => t.id !== b.dataset.delTx);
-        ctx.save(); ctx.render();
-      }));
-      container.querySelector('#cus-csv').addEventListener('click', () => {
-        U().exportCSV(`custody-${U().todayISO()}.csv`, ['التاريخ', 'النوع', 'البند', 'الجهة', 'المبلغ', 'ملاحظات'],
-          txs.map(t => [t.date, t.type === 'income' ? 'تغذية' : 'مصروف', t.category, t.party, t.amount, t.notes]));
-        ctx.toast('تم تصدير كشف العهدة', 'success');
-      });
-      container.querySelector('#cus-print').addEventListener('click', () => {
-        const bodyHtml = `<table><thead><tr><th>التاريخ</th><th>النوع</th><th>البند</th><th>الجهة</th><th class="num">المبلغ</th><th>ملاحظات</th></tr></thead><tbody>${txs.map(t => `<tr><td class="num" style="text-align:right;">${U().esc(t.date)}</td><td>${t.type === 'income' ? 'تغذية' : 'مصروف'}</td><td>${U().esc(t.category || '-')}</td><td>${U().esc(t.party || '-')}</td><td class="num">${U().fmtNum(t.amount)}</td><td>${U().esc(t.notes || '')}</td></tr>`).join('')}</tbody></table>`;
-        P().openPrintPreview({
-          state, reportTitle: `كشف العهدة: ${active?.name || ''}`, periodLabel: 'كل الفترات',
-          kpis: [{ label: 'الافتتاحي', value: U().fmtMoney(active?.openingBalance || 0, cur) }, { label: 'الإيرادات', value: U().fmtMoney(active?.income || 0, cur) }, { label: 'المصروفات', value: U().fmtMoney(active?.expense || 0, cur) }, { label: 'الرصيد المتاح', value: U().fmtMoney(active?.balance || 0, cur) }],
-          bodyHtml, openModalFn: ctx.openModal, closeModalFn: ctx.closeModal
+
+      const unlockBtn = container.querySelector('#btn-unlock-active');
+      if (unlockBtn && active) unlockBtn.addEventListener('click', () => promptPinUnlock(active, () => ctx.render()));
+
+      if (!isLocked) {
+        container.querySelector('#cus-q').addEventListener('input', e => { ctx.ui.cusSearch = e.target.value; ctx.render(); });
+        container.querySelector('#cus-type').addEventListener('change', e => { ctx.ui.cusType = e.target.value; ctx.render(); });
+        container.querySelector('#cus-cat').addEventListener('change', e => { ctx.ui.cusCat = e.target.value; ctx.render(); });
+        container.querySelector('#cus-from').addEventListener('change', e => { ctx.ui.cusFrom = e.target.value; ctx.render(); });
+        container.querySelector('#cus-to').addEventListener('change', e => { ctx.ui.cusTo = e.target.value; ctx.render(); });
+        const cd = container.querySelector('#cus-clear-dates');
+        if (cd) cd.addEventListener('click', () => { ctx.ui.cusFrom = ''; ctx.ui.cusTo = ''; ctx.render(); });
+        const lockBtn = container.querySelector('#cus-lock-now');
+        if (lockBtn) lockBtn.addEventListener('click', () => { delete ctx.ui.unlockedCustodians[active.id]; ctx.render(); });
+
+        container.querySelector('#cus-add-inc').addEventListener('click', () => openTxModal(null, 'income'));
+        container.querySelector('#cus-add-exp').addEventListener('click', () => openTxModal(null, 'expense'));
+        container.querySelectorAll('[data-edit-tx]').forEach(b => b.addEventListener('click', () => {
+          const tx = state.custody.transactions.find(t => t.id === b.dataset.editTx);
+          if (tx) openTxModal(tx);
+        }));
+        container.querySelectorAll('[data-del-tx]').forEach(b => b.addEventListener('click', () => {
+          if (!confirm('هل تريد حذف هذه الحركة نهائيًا؟')) return;
+          state.custody.transactions = state.custody.transactions.filter(t => t.id !== b.dataset.delTx);
+          ctx.save(); ctx.render();
+        }));
+        container.querySelector('#cus-csv').addEventListener('click', () => {
+          U().exportCSV(`custody-statement-${U().todayISO()}.csv`, ['التاريخ', 'البند', 'البيان', 'إيراد / تغذية', 'مصروف', 'الرصيد'],
+            enrichedTxs.map(t => [t.date, t.category, t.notes, t.type === 'income' ? t.amount : 0, t.type === 'expense' ? t.amount : 0, t.runningBalance]));
+          ctx.toast('تم تصدير كشف حساب العهدة', 'success');
         });
-      });
+        container.querySelector('#cus-print').addEventListener('click', () => {
+          const periodLbl = (fFrom || fTo) ? `${fFrom || '...'} إلى ${fTo || '...'}` : 'كل الفترات';
+          const bodyHtml = `<table>
+            <thead><tr><th>التاريخ</th><th>البند</th><th>البيان</th><th class="num">إيراد / تغذية</th><th class="num">مصروف</th><th class="num">الرصيد</th></tr></thead>
+            <tbody>
+              <tr><td colspan="5"><strong>رصيد أول الفترة</strong></td><td class="num"><strong>${U().fmtNum(U().fromMinor(openBalM))}</strong></td></tr>
+              ${enrichedTxs.map(t => `<tr><td class="num" style="text-align:right;">${U().esc(t.date)}</td><td>${U().esc(t.category || '-')}</td><td>${U().esc(t.notes || '-')}</td><td class="num">${t.type === 'income' ? U().fmtNum(t.amount) : '-'}</td><td class="num">${t.type === 'expense' ? U().fmtNum(t.amount) : '-'}</td><td class="num fw-700">${U().fmtNum(t.runningBalance)}</td></tr>`).join('')}
+            </tbody>
+            <tfoot><tr><td colspan="3">الإجمالي والرصيد الختامي${isSubFiltered ? ' للفترة' : ''}</td><td class="num">${U().fmtNum(U().fromMinor(perIncM))}</td><td class="num">${U().fmtNum(U().fromMinor(perExpM))}</td><td class="num">${U().fmtMoney(U().fromMinor(periodClosingM), cur)}</td></tr></tfoot>
+          </table>`;
+          P().openPrintPreview({
+            state,
+            reportTitle: 'كشف حساب عهدة نقدية',
+            periodLabel: periodLbl,
+            selectedReps: active ? [active.name] : [],
+            eyebrowLabel: 'أمين العهدة',
+            kpis: [
+              { label: 'رصيد أول الفترة', value: U().fmtMoney(U().fromMinor(openBalM), cur) },
+              { label: isSubFiltered ? 'الإيرادات (المفلترة)' : 'إجمالي الإيرادات', value: U().fmtMoney(U().fromMinor(perIncM), cur), color: '#0B7A4D' },
+              { label: isSubFiltered ? 'المصروفات (المفلترة)' : 'إجمالي المصروفات', value: U().fmtMoney(U().fromMinor(perExpM), cur), color: '#B83232' },
+              { label: isSubFiltered ? 'الرصيد الختامي للفترة' : 'الرصيد الختامي', value: U().fmtMoney(U().fromMinor(periodClosingM), cur), color: '#0C7C74' }
+            ],
+            bodyHtml, openModalFn: ctx.openModal, closeModalFn: ctx.closeModal
+          });
+        });
+      }
     } else if (tab === 'categories') {
       const addCat = (type, inpId) => {
         const val = U().cleanDisplay(container.querySelector(inpId).value);
@@ -778,7 +965,7 @@
         if (!nextName || nextName === oldName) return;
         arr[idx] = nextName;
         state.custody.transactions.forEach(t => { if (t.type === type && t.category === oldName) t.category = nextName; });
-        ctx.save(); ctx.toast('تم تعديل البند وتحديث جميع الحركات المرتبطة', 'success'); ctx.render();
+        ctx.save(); ctx.toast('تم تعديل البند وتحديث الحركات المرتبطة', 'success'); ctx.render();
       }));
 
       container.querySelectorAll('[data-del-cat]').forEach(b => b.addEventListener('click', () => {
@@ -786,23 +973,30 @@
         const idx = Number(idxStr);
         const arr = type === 'income' ? state.custody.categories.income : state.custody.categories.expense;
         const name = arr[idx];
-        if (!confirm(`هل تريد حذف البند «${name}»؟ ستبقى الحركات القديمة محفوظة.`)) return;
+        if (!confirm(`هل تريد حذف البند «${name}»؟`)) return;
         arr.splice(idx, 1); ctx.save(); ctx.toast('تم حذف البند', 'info'); ctx.render();
       }));
     } else if (tab === 'people') {
       container.querySelector('#cus-add-person').addEventListener('click', () => openPersonModal(null));
       container.querySelectorAll('[data-edit-person]').forEach(b => b.addEventListener('click', () => {
         const c = state.custody.custodians.find(x => x.id === b.dataset.editPerson);
-        if (c) openPersonModal(c);
+        if (!c) return;
+        if (c.pinHash && !ctx.ui.unlockedCustodians?.[c.id]) promptPinUnlock(c, () => openPersonModal(c));
+        else openPersonModal(c);
       }));
       container.querySelectorAll('[data-del-person]').forEach(b => b.addEventListener('click', () => {
         if (state.custody.custodians.length <= 1) return ctx.toast('لا يمكن حذف آخر عهدة متبقية.', 'warning');
         const c = state.custody.custodians.find(x => x.id === b.dataset.delPerson);
-        if (!confirm(`تحذير: سيتم حذف العهدة «${c?.name}» وجميع حركاتها. هل أنت متأكد؟`)) return;
-        state.custody.custodians = state.custody.custodians.filter(x => x.id !== b.dataset.delPerson);
-        state.custody.transactions = state.custody.transactions.filter(t => t.custodianId !== b.dataset.delPerson);
-        if (state.custody.activeCustodianId === b.dataset.delPerson) state.custody.activeCustodianId = state.custody.custodians[0].id;
-        ctx.save(); ctx.toast('تم حذف العهدة', 'info'); ctx.render();
+        if (!c) return;
+        const doDel = () => {
+          if (!confirm(`تحذير: سيتم حذف العهدة «${c.name}» وجميع حركاتها. هل أنت متأكد؟`)) return;
+          state.custody.custodians = state.custody.custodians.filter(x => x.id !== c.id);
+          state.custody.transactions = state.custody.transactions.filter(t => t.custodianId !== c.id);
+          if (state.custody.activeCustodianId === c.id) state.custody.activeCustodianId = state.custody.custodians[0].id;
+          ctx.save(); ctx.toast('تم حذف العهدة', 'info'); ctx.render();
+        };
+        if (c.pinHash && !ctx.ui.unlockedCustodians?.[c.id]) promptPinUnlock(c, doDel);
+        else doDel();
       }));
     }
   }
@@ -825,11 +1019,14 @@
               <div class="form-group"><label class="form-label">الرقم الضريبي</label><input type="text" id="st-vat" class="form-control num" style="text-align:right;" value="${U().esc(c.vatNo)}" /></div>
               <div class="form-group"><label class="form-label">الهاتف</label><input type="text" id="st-phone" class="form-control" value="${U().esc(c.phone)}" /></div>
               <div class="form-group span-2"><label class="form-label">العنوان</label><input type="text" id="st-addr" class="form-control" value="${U().esc(c.address)}" /></div>
-              <div class="form-group"><label class="form-label">شكل تزيين اسم المندوب عند الطباعة</label>
+              <div class="form-group"><label class="form-label">شكل تزيين الاسم الافتراضي عند الطباعة</label>
                 <select id="st-pstyle" class="form-control">
-                  <option value="gold" ${c.printStyle === 'gold' ? 'selected' : ''}>إطار كلاسيكي مذهّب (الافتراضي)</option>
-                  <option value="navy" ${c.printStyle === 'navy' ? 'selected' : ''}>رسمي كحلي وتيل</option>
-                  <option value="mono" ${c.printStyle === 'mono' ? 'selected' : ''}>هادئ أبيض وأسود</option>
+                  <option value="gold" ${c.printStyle === 'gold' ? 'selected' : ''}>1. إطار كلاسيكي مذهّب (ملكي)</option>
+                  <option value="navy" ${c.printStyle === 'navy' ? 'selected' : ''}>2. رسمي كحلي وتيل (تنفيذي)</option>
+                  <option value="emerald" ${c.printStyle === 'emerald' ? 'selected' : ''}>3. زمردي فاخر بحدود ذهبية</option>
+                  <option value="burgundy" ${c.printStyle === 'burgundy' ? 'selected' : ''}>4. عنابي كلاسيكي (شهادة رسمية)</option>
+                  <option value="slate" ${c.printStyle === 'slate' ? 'selected' : ''}>5. أردوازي عصري بخطوط هندسية</option>
+                  <option value="mono" ${c.printStyle === 'mono' ? 'selected' : ''}>6. أبيض وأسود (اقتصادي للطابعة)</option>
                 </select>
               </div>
               <div class="form-group"><label class="form-label">حد اعتبار العميل/الشركة خاملة (يوم)</label><input type="number" id="st-inact" class="form-control num" value="${state.sales.inactiveDays || 60}" /></div>
@@ -840,13 +1037,13 @@
         </div>
 
         <div class="card">
-          <div class="card-header"><div class="card-title">النسخ الاحتياطي وتثبيت التطبيق</div><span class="badge badge-info">${kb} KB</span></div>
+          <div class="card-header"><div class="card-title">النسخ الاحتياطي وتطبيق MA PRO</div><span class="badge badge-info">${kb} KB</span></div>
           <div class="card-body fs-sm">
             <div class="flex-center gap-12 mb-12" style="padding:10px;background:var(--bg-muted);border-radius:8px;border:1px solid var(--border);">
-              <img src="icons/icon-192.png" alt="MA" style="width:46px;height:46px;border-radius:10px;" />
+              <img src="icons/icon-192.png" alt="MA PRO" style="width:46px;height:46px;border-radius:10px;" />
               <div>
-                <div class="fw-700 text-navy">MA CRC Pro (تطبيق ويب PWA)</div>
-                <div class="fs-xs text-muted">ثبّته على الهاتف أو اللابتوب ويعمل بأيقونتك الخاصة</div>
+                <div class="fw-700 text-navy">MA PRO (تطبيق ويب PWA)</div>
+                <div class="fs-xs text-muted">يظهر على الجوال وسطح المكتب باسم MA PRO وأيقونتك</div>
               </div>
             </div>
             <p class="mb-12 text-secondary">متوافق 100% مع نسخ <strong>JSON</strong> من نظام <strong>CRC الأصلي</strong>.</p>
@@ -884,7 +1081,7 @@
     });
 
     container.querySelector('#st-exp-json').addEventListener('click', () => {
-      U().exportJSON(`crc-pro-backup-${U().todayISO()}.json`, state);
+      U().exportJSON(`ma-pro-backup-${U().todayISO()}.json`, state);
       ctx.toast('تم تحميل النسخة الاحتياطية JSON', 'success');
     });
 
@@ -916,5 +1113,5 @@
     });
   }
 
-  global.CrcOtherUI = { renderOverview, renderSuppliers, renderCustody, renderSettings, computeSuppliers, computeCustodySummary };
+  global.CrcOtherUI = { renderOverview, renderSuppliers, renderCustody, renderSettings, computeSuppliers, computeCustodySummary, hashPin };
 })(window);

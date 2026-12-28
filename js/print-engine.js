@@ -45,15 +45,16 @@
     `;
   }
 
-  // Build the signature centered, large, decorated Sales Representative Hero Banner
-  function buildRepHeroBannerHTML({ selectedReps, reportTitle, periodLabel, style = 'gold' }) {
+  // Build the signature centered, large, decorated Hero Banner (Sales Rep / Supplier / Custodian)
+  function buildRepHeroBannerHTML({ selectedReps, reportTitle, periodLabel, style = 'gold', eyebrowLabel = '' }) {
     const list = (selectedReps || []).filter(Boolean);
     if (!list.length) return '';
 
     const isSingle = list.length === 1;
-    const eyebrow = isSingle ? 'مسؤول المبيعات' : `مسؤولو المبيعات (${list.length})`;
+    const eyebrow = eyebrowLabel || (isSingle ? 'مسؤول المبيعات' : `مسؤولو المبيعات (${list.length})`);
     const displayName = isSingle ? list[0] : list.join('  •  ');
-    const styleCls = ['gold', 'navy', 'mono'].includes(style) ? `style-${style}` : 'style-gold';
+    const allowed = ['gold', 'navy', 'emerald', 'burgundy', 'slate', 'mono'];
+    const styleCls = allowed.includes(style) ? `style-${style}` : 'style-gold';
 
     return `
       <div class="rep-hero-banner ${styleCls}">
@@ -62,7 +63,7 @@
         <span class="rep-hero-corner bl">${CORNER_SVG.replace('class="rep-hero-corner"', 'width="22" height="22"')}</span>
         <span class="rep-hero-corner br">${CORNER_SVG.replace('class="rep-hero-corner"', 'width="22" height="22"')}</span>
 
-        <div class="rep-hero-eyebrow">✦ ${eyebrow} ✦</div>
+        <div class="rep-hero-eyebrow">✦ ${U().esc(eyebrow)} ✦</div>
         <div class="rep-hero-name ${isSingle ? '' : 'multi'}">${U().esc(displayName)}</div>
 
         <div class="rep-hero-divider">
@@ -79,7 +80,7 @@
     `;
   }
 
-  function buildExecutiveDocument({ company, reportTitle, periodLabel, selectedReps = [], kpis = [], bodyHtml = '', printStyle = null }) {
+  function buildExecutiveDocument({ company, reportTitle, periodLabel, selectedReps = [], eyebrowLabel = '', kpis = [], bodyHtml = '', printStyle = null }) {
     const style = printStyle || company?.printStyle || 'gold';
     const kpiHtml = kpis.length
       ? `<div class="exec-kpi-row">${kpis.map(k => `<div class="exec-kpi-box"><small>${U().esc(k.label)}</small><strong style="${k.color ? `color:${k.color};` : ''}">${U().esc(k.value)}</strong></div>`).join('')}</div>`
@@ -88,11 +89,11 @@
     return `
       <div class="exec-print-sheet">
         ${buildCompanyBarHTML(company, reportTitle, periodLabel)}
-        ${buildRepHeroBannerHTML({ selectedReps, reportTitle, periodLabel, style })}
+        ${buildRepHeroBannerHTML({ selectedReps, reportTitle, periodLabel, style, eyebrowLabel })}
         ${kpiHtml}
         ${bodyHtml}
         <div class="exec-footer-note">
-          <span>${U().esc(company?.footerNote || 'تقرير رسمي صادر عن نظام CRC Pro')}</span>
+          <span>${U().esc(company?.footerNote || 'تقرير رسمي صادر عن نظام MA PRO')}</span>
           <span>طُبع بتاريخ ${U().todayISO()} — جميع الأرقام محسوبة بدقة القروش/الهلالات الصحيحة</span>
         </div>
       </div>
@@ -111,7 +112,7 @@
   }
 
   // Interactive Print Preview & Style/Orientation Picker Modal
-  function openPrintPreview({ state, reportTitle, periodLabel, selectedReps = [], kpis = [], bodyHtml = '', defaultOrientation = 'portrait', onStyleChange = null, openModalFn, closeModalFn }) {
+  function openPrintPreview({ state, reportTitle, periodLabel, selectedReps = [], eyebrowLabel = '', kpis = [], bodyHtml = '', defaultOrientation = 'portrait', onStyleChange = null, openModalFn, closeModalFn }) {
     let curStyle = state.company?.printStyle || 'gold';
     let curOrient = defaultOrientation;
     const hasRep = selectedReps && selectedReps.length > 0;
@@ -121,6 +122,7 @@
       reportTitle,
       periodLabel,
       selectedReps,
+      eyebrowLabel,
       kpis,
       bodyHtml,
       printStyle: curStyle
@@ -128,25 +130,28 @@
 
     openModalFn({
       title: hasRep
-        ? `معاينة الطباعة وحفظ PDF — ${selectedReps.length === 1 ? selectedReps[0] : `${selectedReps.length} مناديب`}`
+        ? `معاينة الطباعة وحفظ PDF — ${selectedReps.length === 1 ? selectedReps[0] : `${selectedReps.length} أسماء محددة`}`
         : `معاينة الطباعة وحفظ PDF — ${reportTitle}`,
       size: 'modal-xl',
       bodyHtml: `
         <div class="toolbar mb-12" style="background:var(--bg-muted);padding:10px 12px;border-radius:8px;border:1px solid var(--border);">
           <div class="toolbar-group">
             <span class="sf-label">اتجاه الورق:</span>
-            <select id="pp-orient" class="form-control input-sm" style="width:150px;">
+            <select id="pp-orient" class="form-control input-sm" style="width:145px;">
               <option value="portrait" ${curOrient === 'portrait' ? 'selected' : ''}>عمودي (Portrait)</option>
               <option value="landscape" ${curOrient === 'landscape' ? 'selected' : ''}>أفقي (Landscape)</option>
             </select>
             ${hasRep ? `
-              <span class="sf-label" style="margin-right:10px;">تزيين اسم المندوب:</span>
-              <select id="pp-style" class="form-control input-sm" style="width:190px;">
-                <option value="gold" ${curStyle === 'gold' ? 'selected' : ''}>إطار كلاسيكي مذهّب</option>
-                <option value="navy" ${curStyle === 'navy' ? 'selected' : ''}>رسمي كحلي وتيل</option>
-                <option value="mono" ${curStyle === 'mono' ? 'selected' : ''}>هادئ (للطابعة أبيض وأسود)</option>
+              <span class="sf-label" style="margin-right:8px;">شكل تزيين الاسم:</span>
+              <select id="pp-style" class="form-control input-sm" style="width:220px;">
+                <option value="gold" ${curStyle === 'gold' ? 'selected' : ''}>1. إطار كلاسيكي مذهّب (ملكي)</option>
+                <option value="navy" ${curStyle === 'navy' ? 'selected' : ''}>2. رسمي كحلي وتيل (تنفيذي)</option>
+                <option value="emerald" ${curStyle === 'emerald' ? 'selected' : ''}>3. زمردي فاخر بحدود ذهبية</option>
+                <option value="burgundy" ${curStyle === 'burgundy' ? 'selected' : ''}>4. عنابي كلاسيكي (شهادة رسمية)</option>
+                <option value="slate" ${curStyle === 'slate' ? 'selected' : ''}>5. أردوازي عصري بخطوط هندسية</option>
+                <option value="mono" ${curStyle === 'mono' ? 'selected' : ''}>6. أبيض وأسود (اقتصادي للطابعة)</option>
               </select>
-            ` : '<span class="badge badge-info">تلميح: حدّد اسم مندوب من الفلتر ليظهر اسمه كبيرًا ومزيّنًا في أعلى الصفحة!</span>'}
+            ` : '<span class="badge badge-info">تلميح: حدّد اسمًا من الفلتر ليظهر اسمه كبيرًا ومزيّنًا في أعلى الصفحة!</span>'}
           </div>
           <div class="toolbar-group">
             <span class="fs-xs text-muted">اختر "حفظ كـ PDF" من نافذة الطباعة لحفظ الملف.</span>

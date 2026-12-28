@@ -139,28 +139,73 @@
         </tr>`).join('')}</tbody>
       </table>`;
     } else if (view === 'sales-balances') {
-      reportTitle = 'تقرير أرصدة العملاء وأعمار الديون';
+      const balQ = U().normalizeArabic(ui.balSearch || '');
+      const balSt = ui.balStatusFilter || 'all';
+      const dueOnly = balSt === 'paid' ? false : (ui.balancesDueOnly !== false);
+      const clientPayStatus = (c) => {
+        if (c.remaining <= 0.01) return 'paid';
+        if (c.paid > 0.01) return 'partial';
+        return 'unpaid';
+      };
+      const rows = an.clients
+        .filter(c => !balQ || U().normalizeArabic(c.client).includes(balQ) || U().normalizeArabic(c.rep).includes(balQ))
+        .filter(c => balSt === 'all' || clientPayStatus(c) === balSt)
+        .filter(c => !dueOnly || c.remaining > 0.01);
+      const dueTotalM = rows.filter(c => c.remaining > 0.01).reduce((s, c) => s + U().toMinor(c.remaining), 0);
+      const b0M = rows.reduce((s, c) => s + U().toMinor(c.b0), 0);
+      const b30M = rows.reduce((s, c) => s + U().toMinor(c.b30), 0);
+      const b60M = rows.reduce((s, c) => s + U().toMinor(c.b60), 0);
+      const b90M = rows.reduce((s, c) => s + U().toMinor(c.b90), 0);
+      const netM = rows.reduce((s, c) => s + U().toMinor(c.netSales), 0);
+      const paidM = rows.reduce((s, c) => s + U().toMinor(c.paid), 0);
+      const stLbl = balSt === 'paid' ? 'مدفوعة' : balSt === 'partial' ? 'مدفوعة جزئيًا' : balSt === 'unpaid' ? 'غير مدفوعة' : dueOnly ? 'المستحق عليهم فقط' : 'الكل';
+      reportTitle = `تقرير أرصدة وأعمار العملاء (${stLbl})`;
       defaultOrientation = 'landscape';
+      kpis.splice(0, kpis.length,
+        { label: 'عدد العملاء المعروضين', value: U().fmtInt(rows.length) },
+        { label: 'إجمالي المستحق فقط', value: U().fmtMoney(U().fromMinor(dueTotalM), cur), color: '#B83232' },
+        { label: 'جاري (0-30 يوم)', value: U().fmtMoney(U().fromMinor(b0M), cur), color: '#0B7A4D' },
+        { label: '31 - 60 يوم', value: U().fmtMoney(U().fromMinor(b30M), cur), color: '#B26A0E' },
+        { label: 'أكثر من 60 يوم', value: U().fmtMoney(U().fromMinor(b60M + b90M), cur), color: '#B83232' }
+      );
       bodyHtml = `<table>
-        <thead><tr><th>العميل</th><th>المندوب</th><th class="num">الفواتير</th><th class="num">صافي البيع</th><th class="num">المحصل</th><th class="num">المتبقي</th><th class="num">0-30</th><th class="num">31-60</th><th class="num">61-90</th><th class="num">+90</th></tr></thead>
-        <tbody>${an.clients.map(c => `<tr>
+        <thead><tr><th>العميل</th><th>المندوب</th><th class="num">الفواتير</th><th class="num">صافي البيع</th><th class="num">المحصل</th><th class="num">المستحق</th><th class="num">0-30</th><th class="num">31-60</th><th class="num">61-90</th><th class="num">+90</th></tr></thead>
+        <tbody>${rows.length === 0 ? '<tr><td colspan="10" style="text-align:center;padding:16px;">لا توجد بيانات مطابقة للفلتر.</td></tr>' : rows.map(c => `<tr>
           <td class="fw-700">${U().esc(c.client)}</td><td>${U().esc(c.rep)}</td><td class="num">${c.invCount}</td>
-          <td class="num">${U().fmtNum(c.netSales)}</td><td class="num">${U().fmtNum(c.paid)}</td><td class="num fw-700">${U().fmtNum(c.remaining)}</td>
+          <td class="num">${U().fmtNum(c.netSales)}</td><td class="num">${U().fmtNum(c.paid)}</td><td class="num fw-700">${U().fmtNum(c.remaining > 0 ? c.remaining : 0)}</td>
           <td class="num">${U().fmtNum(c.b0)}</td><td class="num">${U().fmtNum(c.b30)}</td><td class="num">${U().fmtNum(c.b60)}</td><td class="num">${U().fmtNum(c.b90)}</td>
         </tr>`).join('')}</tbody>
         <tfoot><tr>
-          <td colspan="3">الإجمالي</td><td class="num">${U().fmtNum(sm.netSales)}</td><td class="num">${U().fmtNum(sm.totalPaid)}</td>
-          <td class="num">${U().fmtNum(sm.totalRemaining)}</td><td class="num">${U().fmtNum(sm.aging.b0)}</td>
-          <td class="num">${U().fmtNum(sm.aging.b30)}</td><td class="num">${U().fmtNum(sm.aging.b60)}</td><td class="num">${U().fmtNum(sm.aging.b90)}</td>
+          <td colspan="3">الإجمالي (${U().esc(stLbl)})</td><td class="num">${U().fmtNum(U().fromMinor(netM))}</td><td class="num">${U().fmtNum(U().fromMinor(paidM))}</td>
+          <td class="num">${U().fmtMoney(U().fromMinor(dueTotalM), cur)}</td><td class="num">${U().fmtNum(U().fromMinor(b0M))}</td>
+          <td class="num">${U().fmtNum(U().fromMinor(b30M))}</td><td class="num">${U().fmtNum(U().fromMinor(b60M))}</td><td class="num">${U().fmtNum(U().fromMinor(b90M))}</td>
         </tr></tfoot>
       </table>`;
     } else {
-      // Detailed Invoices table (used for Dashboard, Invoices, and Per-Rep Print!)
-      reportTitle = selectedReps.length === 1 ? 'كشف مبيعات وتحصيلات مندوب مبيعات' : 'كشف فواتير المبيعات التفصيلي';
+      // Detailed Invoices table — strictly respects active search & status filters!
+      const invQ = U().normalizeArabic(ui.invSearch || '');
+      const invSt = ui.invStatusFilter || 'all';
+      const filteredInvs = view === 'sales-invoices'
+        ? invs.filter(i => invSt === 'all' || R().invoiceStatus(i) === invSt)
+              .filter(i => !invQ || U().normalizeArabic(i.invoiceNo).includes(invQ) || U().normalizeArabic(i.client).includes(invQ) || U().normalizeArabic(i.rep).includes(invQ))
+        : invs;
+      const fNetM = filteredInvs.reduce((s, i) => s + U().toMinor(i.total), 0);
+      const fPaidM = filteredInvs.reduce((s, i) => s + U().toMinor(i.paid), 0);
+      const fRemM = filteredInvs.reduce((s, i) => s + U().toMinor(i.remaining), 0);
+      const fRate = fNetM > 0 ? U().round2((fPaidM / fNetM) * 100) : 0;
+
+      kpis.splice(0, kpis.length,
+        { label: 'صافي المبيعات', value: U().fmtMoney(U().fromMinor(fNetM), cur), color: '#0B253C' },
+        { label: 'إجمالي المحصل', value: U().fmtMoney(U().fromMinor(fPaidM), cur), color: '#0B7A4D' },
+        { label: 'المتبقي (الذمم)', value: U().fmtMoney(U().fromMinor(fRemM), cur), color: '#B83232' },
+        { label: 'نسبة التحصيل', value: U().fmtPct(fRate) },
+        { label: 'عدد الفواتير', value: U().fmtInt(filteredInvs.length) }
+      );
+      reportTitle = selectedReps.length === 1 ? 'كشف مبيعات وتحصيلات المندوب' : 'كشف فواتير المبيعات التفصيلي';
       bodyHtml = `<table>
         <thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>العميل</th>${selectedReps.length !== 1 ? '<th>المندوب</th>' : ''}<th class="num">الإجمالي</th><th class="num">المحصل</th><th class="num">المتبقي</th><th>الحالة</th></tr></thead>
-        <tbody>${invs.length === 0 ? '<tr><td colspan="8" style="text-align:center;padding:18px;">لا توجد فواتير في هذه الفترة.</td></tr>' :
-          [...invs].sort((a, b) => a.date.localeCompare(b.date)).map(i => `<tr>
+        <tbody>${filteredInvs.length === 0 ? '<tr><td colspan="8" style="text-align:center;padding:18px;">لا توجد فواتير مطابقة للفلتر المحدد.</td></tr>' :
+          [...filteredInvs].sort((a, b) => a.date.localeCompare(b.date)).map(i => `<tr>
             <td>${U().esc(i.invoiceNo)}</td>
             <td class="num" style="text-align:right;">${U().esc(i.date)}</td>
             <td>${U().esc(i.client)}</td>
@@ -171,11 +216,11 @@
             <td>${i.total < 0 ? 'مرتجع' : i.remaining <= 0.01 ? 'مدفوعة' : i.paid > 0.01 ? 'جزئية' : 'غير مدفوعة'}</td>
           </tr>`).join('')}</tbody>
         <tfoot><tr>
-          <td colspan="${selectedReps.length !== 1 ? 4 : 3}">الإجمالي (${sm.invoiceCount} فاتورة)</td>
-          <td class="num">${U().fmtNum(sm.netSales)}</td>
-          <td class="num">${U().fmtNum(sm.totalPaid)}</td>
-          <td class="num">${U().fmtNum(sm.totalRemaining)}</td>
-          <td>${U().fmtPct(sm.collectionRate)}</td>
+          <td colspan="${selectedReps.length !== 1 ? 4 : 3}">الإجمالي (${filteredInvs.length} فاتورة)</td>
+          <td class="num">${U().fmtNum(U().fromMinor(fNetM))}</td>
+          <td class="num">${U().fmtNum(U().fromMinor(fPaidM))}</td>
+          <td class="num">${U().fmtNum(U().fromMinor(fRemM))}</td>
+          <td>${U().fmtPct(fRate)}</td>
         </tr></tfoot>
       </table>`;
     }
@@ -673,25 +718,46 @@
     }));
   }
 
-  // ---------- 5. CLIENT BALANCES & AGING (Shows Due-Only Total by Default!) ----------
+  // ---------- 5. CLIENT BALANCES & AGING (Search + Paid/Partial/Unpaid + Due-Only Total!) ----------
   function renderSalesBalances(container, ctx) {
     const state = ctx.getState();
     const cur = state.company.currency || 'ر.س';
     const { invs, qts } = getFiltered(state, ctx.ui);
     const an = R().computeFullAnalytics(state.sales, invs, qts);
-    const dueOnly = ctx.ui.balancesDueOnly !== false;
-    const dueClients = an.clients.filter(c => c.remaining > 0.01);
-    const displayRows = dueOnly ? dueClients : an.clients;
+    const balQ = U().normalizeArabic(ctx.ui.balSearch || '');
+    const balSt = ctx.ui.balStatusFilter || 'all';
+    const dueOnly = balSt === 'paid' ? false : (ctx.ui.balancesDueOnly !== false);
+
+    const clientPayStatus = (c) => {
+      if (c.remaining <= 0.01) return 'paid';
+      if (c.paid > 0.01) return 'partial';
+      return 'unpaid';
+    };
+
+    const payBadge = (c) => {
+      const st = clientPayStatus(c);
+      if (st === 'paid') return '<span class="badge badge-success">مدفوع</span>';
+      if (st === 'partial') return '<span class="badge badge-warning">مدفوع جزئي</span>';
+      return '<span class="badge badge-danger">غير مدفوع</span>';
+    };
+
+    const baseRows = an.clients
+      .filter(c => !balQ || U().normalizeArabic(c.client).includes(balQ) || U().normalizeArabic(c.rep).includes(balQ))
+      .filter(c => balSt === 'all' || clientPayStatus(c) === balSt);
+
+    const dueClientsCount = an.clients.filter(c => c.remaining > 0.01).length;
+    const displayRows = dueOnly ? baseRows.filter(c => c.remaining > 0.01) : baseRows;
 
     const dueTotalM = displayRows.filter(c => c.remaining > 0.01).reduce((s, c) => s + U().toMinor(c.remaining), 0);
-    const b0M = dueClients.reduce((s, c) => s + U().toMinor(c.b0), 0);
-    const b30M = dueClients.reduce((s, c) => s + U().toMinor(c.b30), 0);
-    const b60M = dueClients.reduce((s, c) => s + U().toMinor(c.b60), 0);
-    const b90M = dueClients.reduce((s, c) => s + U().toMinor(c.b90), 0);
+    const paidSumM = displayRows.reduce((s, c) => s + U().toMinor(c.paid), 0);
+    const b0M = displayRows.reduce((s, c) => s + U().toMinor(c.b0), 0);
+    const b30M = displayRows.reduce((s, c) => s + U().toMinor(c.b30), 0);
+    const b60M = displayRows.reduce((s, c) => s + U().toMinor(c.b60), 0);
+    const b90M = displayRows.reduce((s, c) => s + U().toMinor(c.b90), 0);
 
     container.innerHTML = `
       <div class="kpi-grid">
-        <div class="kpi-card accent-crimson"><div class="kpi-label">إجمالي المستحق عليهم فقط</div><div class="kpi-value text-danger">${U().fmtMoney(U().fromMinor(dueTotalM), cur)}</div><div class="kpi-sub"><span>${dueClients.length} عميل عليهم مستحق</span></div></div>
+        <div class="kpi-card accent-crimson"><div class="kpi-label">إجمالي المستحق عليهم فقط</div><div class="kpi-value text-danger">${U().fmtMoney(U().fromMinor(dueTotalM), cur)}</div><div class="kpi-sub"><span>${displayRows.filter(c => c.remaining > 0.01).length} عميل مستحق</span></div></div>
         <div class="kpi-card accent-emerald"><div class="kpi-label">جاري (0 - 30 يوم)</div><div class="kpi-value text-success">${U().fmtMoney(U().fromMinor(b0M), cur)}</div></div>
         <div class="kpi-card accent-amber"><div class="kpi-label">31 - 60 يوم</div><div class="kpi-value text-warning">${U().fmtMoney(U().fromMinor(b30M), cur)}</div></div>
         <div class="kpi-card accent-crimson"><div class="kpi-label">61 - 90 يوم</div><div class="kpi-value text-danger">${U().fmtMoney(U().fromMinor(b60M), cur)}</div></div>
@@ -699,11 +765,17 @@
       </div>
       <div class="toolbar">
         <div class="toolbar-group">
-          <label style="display:inline-flex;align-items:center;gap:7px;background:#fff;border:1px solid var(--border-strong);border-radius:6px;padding:5px 10px;cursor:pointer;font-size:0.83rem;font-weight:600;">
-            <input type="checkbox" id="chk-bal-due-only" ${dueOnly ? 'checked' : ''} style="accent-color:var(--teal);width:15px;height:15px;" />
-            <span>عرض العملاء الذين عليهم مستحق فقط (${dueClients.length})</span>
+          <input type="search" id="bal-q" class="form-control input-sm" style="min-width:210px;" placeholder="بحث باسم العميل أو المندوب..." value="${U().esc(ctx.ui.balSearch || '')}" autocomplete="off" />
+          <select id="bal-status" class="form-control input-sm" style="width:145px;">
+            <option value="all" ${balSt === 'all' ? 'selected' : ''}>كل الحالات</option>
+            <option value="paid" ${balSt === 'paid' ? 'selected' : ''}>مدفوع بالكامل</option>
+            <option value="partial" ${balSt === 'partial' ? 'selected' : ''}>مدفوع جزئي</option>
+            <option value="unpaid" ${balSt === 'unpaid' ? 'selected' : ''}>غير مدفوع</option>
+          </select>
+          <label style="display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid var(--border-strong);border-radius:6px;padding:5px 9px;cursor:pointer;font-size:0.81rem;font-weight:600;${balSt === 'paid' ? 'opacity:0.55;' : ''}">
+            <input type="checkbox" id="chk-bal-due-only" ${dueOnly ? 'checked' : ''} ${balSt === 'paid' ? 'disabled' : ''} style="accent-color:var(--teal);width:14px;height:14px;" />
+            <span>المستحق عليهم فقط (${dueClientsCount})</span>
           </label>
-          <span class="form-hint">حد الخمول: ${state.sales.inactiveDays} يوم</span>
         </div>
         <div class="toolbar-group">
           <button type="button" class="btn btn-secondary btn-sm" id="btn-bal-csv">تصدير Excel (CSV)</button>
@@ -714,31 +786,34 @@
         <div class="card-body p-0">
           <div class="table-wrap">
             <table class="data-table">
-              <thead><tr><th>العميل / الشركة</th><th>المندوب</th><th class="num">الفواتير</th><th class="num">المستحق عليهم</th><th class="num">0-30</th><th class="num">31-60</th><th class="num">61-90</th><th class="num">+90</th><th>الحالة</th></tr></thead>
+              <thead><tr><th>العميل / الشركة</th><th>المندوب</th><th class="num">الفواتير</th><th class="num">المحصل</th><th class="num">المستحق عليهم</th><th class="num">0-30</th><th class="num">31-60</th><th class="num">61-90</th><th class="num">+90</th><th>حالة الدفع</th><th>النشاط</th></tr></thead>
               <tbody>
-                ${displayRows.length === 0 ? '<tr><td colspan="9" class="empty-state">لا توجد مستحقات معلقة على العملاء 🎉</td></tr>' :
+                ${displayRows.length === 0 ? '<tr><td colspan="11" class="empty-state">لا توجد نتائج مطابقة للبحث أو الفلتر المحدد.</td></tr>' :
                   displayRows.map(c => `<tr>
                     <td class="fw-700">${U().esc(c.client)}</td>
                     <td>${U().esc(c.rep)}</td>
                     <td class="num">${c.invCount}</td>
+                    <td class="num text-success">${U().fmtNum(c.paid)}</td>
                     <td class="num fw-700 ${c.remaining > 0.01 ? 'text-danger' : 'text-success'}">${c.remaining > 0.01 ? U().fmtNum(c.remaining) : '0.00'}</td>
                     <td class="num">${c.b0 ? U().fmtNum(c.b0) : '-'}</td>
                     <td class="num">${c.b30 ? U().fmtNum(c.b30) : '-'}</td>
                     <td class="num">${c.b60 ? U().fmtNum(c.b60) : '-'}</td>
                     <td class="num text-danger">${c.b90 ? U().fmtNum(c.b90) : '-'}</td>
+                    <td>${payBadge(c)}</td>
                     <td>${c.isActive ? '<span class="badge badge-success">نشط</span>' : `<span class="badge badge-warning">خامل (${c.daysInactive}ي)</span>`}</td>
                   </tr>`).join('')}
               </tbody>
               ${displayRows.length ? `
                 <tfoot>
                   <tr>
-                    <td colspan="3">الإجمالي (المستحق عليهم فقط — ${dueClients.length} عميل)</td>
+                    <td colspan="3">الإجمالي (${displayRows.length} عميل)</td>
+                    <td class="num text-success">${U().fmtNum(U().fromMinor(paidSumM))}</td>
                     <td class="num text-danger">${U().fmtMoney(U().fromMinor(dueTotalM), cur)}</td>
                     <td class="num">${U().fmtNum(U().fromMinor(b0M))}</td>
                     <td class="num">${U().fmtNum(U().fromMinor(b30M))}</td>
                     <td class="num">${U().fmtNum(U().fromMinor(b60M))}</td>
                     <td class="num text-danger">${U().fmtNum(U().fromMinor(b90M))}</td>
-                    <td></td>
+                    <td colspan="2" class="fs-xs">المستحق فقط</td>
                   </tr>
                 </tfoot>
               ` : ''}
@@ -747,13 +822,20 @@
         </div>
       </div>
     `;
+    container.querySelector('#bal-q').addEventListener('input', e => { ctx.ui.balSearch = e.target.value; ctx.render(); });
+    container.querySelector('#bal-status').addEventListener('change', e => {
+      ctx.ui.balStatusFilter = e.target.value;
+      if (e.target.value === 'paid') ctx.ui.balancesDueOnly = false;
+      else if (e.target.value === 'partial' || e.target.value === 'unpaid') ctx.ui.balancesDueOnly = true;
+      ctx.render();
+    });
     container.querySelector('#chk-bal-due-only').addEventListener('change', e => { ctx.ui.balancesDueOnly = e.target.checked; ctx.render(); });
     container.querySelector('#btn-bal-print').addEventListener('click', () => openSalesPrint(ctx, null, 'sales-balances'));
     container.querySelector('#btn-bal-csv').addEventListener('click', () => {
-      U().exportCSV(`client-aging-due-${U().todayISO()}.csv`, ['العميل', 'المندوب', 'الفواتير', 'المستحق فقط', '0-30', '31-60', '61-90', '+90', 'آخر فاتورة'],
-        [...displayRows.map(c => [c.client, c.rep, c.invCount, c.remaining > 0 ? c.remaining : 0, c.b0, c.b30, c.b60, c.b90, c.lastDate]),
-         ['الإجمالي (المستحق فقط)', '', '', U().fromMinor(dueTotalM), U().fromMinor(b0M), U().fromMinor(b30M), U().fromMinor(b60M), U().fromMinor(b90M), '']]);
-      ctx.toast('تم تصدير تقرير أعمار الديون (المستحق فقط)', 'success');
+      U().exportCSV(`client-aging-${U().todayISO()}.csv`, ['العميل', 'المندوب', 'الفواتير', 'المحصل', 'المستحق فقط', '0-30', '31-60', '61-90', '+90', 'حالة الدفع', 'آخر فاتورة'],
+        [...displayRows.map(c => [c.client, c.rep, c.invCount, c.paid, c.remaining > 0 ? c.remaining : 0, c.b0, c.b30, c.b60, c.b90, clientPayStatus(c), c.lastDate]),
+         ['الإجمالي (المستحق فقط)', '', '', U().fromMinor(paidSumM), U().fromMinor(dueTotalM), U().fromMinor(b0M), U().fromMinor(b30M), U().fromMinor(b60M), U().fromMinor(b90M), '', '']]);
+      ctx.toast('تم تصدير تقرير أرصدة وأعمار العملاء', 'success');
     });
   }
 
@@ -849,6 +931,7 @@
     const state = ctx.getState();
     const pending = ctx.ui.pendingCsv;
     const aliasCount = Object.keys(state.sales.repAliases || {}).length;
+    let allCsvRepKeys = [];
 
     container.innerHTML = `
       <div class="card">
@@ -881,7 +964,25 @@
             </div>
           </div>
 
-          ${pending ? `
+          ${pending ? (() => {
+            const repColIdx = pending.mapping.rep;
+            const csvRepMap = new Map();
+            if (repColIdx >= 0) {
+              pending.rows.forEach(r => {
+                const raw = U().cleanDisplay(r[repColIdx] || '') || 'غير محدد';
+                const resolved = R().resolveRepName(state.sales, raw);
+                const k = U().repExactKey(resolved);
+                if (!csvRepMap.has(k)) csvRepMap.set(k, { key: k, name: resolved, count: 0 });
+                csvRepMap.get(k).count++;
+              });
+            }
+            const csvReps = Array.from(csvRepMap.values()).sort((a, b) => b.count - a.count);
+            allCsvRepKeys = csvReps.map(r => r.key);
+            if (!Array.isArray(pending.selectedRepKeys)) pending.selectedRepKeys = null; // null = all
+            const selSet = pending.selectedRepKeys ? new Set(pending.selectedRepKeys) : null;
+            const qRep = U().normalizeArabic(pending.repSearch || '');
+            const shownCsvReps = csvReps.filter(r => !qRep || U().normalizeArabic(r.name).includes(qRep));
+            return `
             <div class="alert alert-info">تمت قراءة <strong>${U().esc(pending.fileName)}</strong> (${pending.encoding}) — ${pending.rows.length} صف. تحقق من ربط الأعمدة:</div>
             <div class="form-grid-4 mb-12">
               ${pending.fields.map(fl => `
@@ -894,6 +995,35 @@
                 </div>
               `).join('')}
             </div>
+
+            ${csvReps.length ? `
+              <div class="card mb-12" style="background:var(--bg-muted);border:1px solid var(--border-strong);">
+                <div class="card-body" style="padding:12px;">
+                  <div class="flex-between flex-wrap gap-8 mb-12">
+                    <div>
+                      <div class="fw-700 text-navy fs-sm">تحديد المناديب المطلوب استيرادهم من الملف (${selSet ? selSet.size : csvReps.length} من ${csvReps.length})</div>
+                      <div class="fs-xs text-muted">اختر مندوبًا واحدًا أو أكثر (مناسب خصوصًا لملفات عروض الأسعار CSV)</div>
+                    </div>
+                    <div class="flex gap-6 flex-wrap">
+                      <input type="search" id="imp-rep-search" class="form-control input-sm" style="width:170px;" placeholder="بحث في المناديب..." value="${U().esc(pending.repSearch || '')}" autocomplete="off" />
+                      <button type="button" class="btn btn-secondary btn-xs" id="imp-rep-all">تحديد الكل</button>
+                      <button type="button" class="btn btn-ghost btn-xs" id="imp-rep-none">إلغاء الكل</button>
+                    </div>
+                  </div>
+                  <div style="max-height:190px;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px;">
+                    ${shownCsvReps.map(r => {
+                      const checked = !selSet || selSet.has(r.key);
+                      return `<label style="display:flex;align-items:center;gap:6px;padding:5px 8px;background:#fff;border:1px solid ${checked ? 'var(--teal)' : 'var(--border)'};border-radius:6px;cursor:pointer;font-size:0.82rem;">
+                        <input type="checkbox" class="imp-rep-chk" value="${U().esc(r.key)}" ${checked ? 'checked' : ''} style="accent-color:var(--teal);" />
+                        <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;">${U().esc(r.name)}</span>
+                        <span class="badge badge-muted">${r.count}</span>
+                      </label>`;
+                    }).join('')}
+                  </div>
+                </div>
+              </div>
+            ` : ''}
+
             <div class="flex-between flex-wrap gap-8">
               <label style="display:flex;align-items:center;gap:6px;font-size:0.84rem;">
                 <input type="checkbox" id="imp-auto-alias" checked style="accent-color:var(--teal);" />
@@ -901,7 +1031,8 @@
               </label>
               <button type="button" class="btn btn-primary" id="imp-confirm">تأكيد الاستيراد الآن</button>
             </div>
-          ` : '<div class="empty-state">ارفع ملف CSV من نظامك المحاسبي أو Excel للبدء (يمكنك أيضًا استعادة نسخة JSON من نظام CRC الأصلي من صفحة الإعدادات).</div>'}
+            `;
+          })() : '<div class="empty-state">ارفع ملف CSV من نظامك المحاسبي أو Excel للبدء (يمكنك أيضًا استعادة نسخة JSON من نظام CRC الأصلي من صفحة الإعدادات).</div>'}
         </div>
       </div>
     `;
@@ -941,7 +1072,7 @@
       const parsed = U().parseCsv(text);
       const kind = container.querySelector('#imp-kind').value;
       const { fields, mapping } = guessMap(parsed.headers, kind);
-      ctx.ui.pendingCsv = { fileName: file.name, encoding, kind, headers: parsed.headers, rows: parsed.rows, fields, mapping };
+      ctx.ui.pendingCsv = { fileName: file.name, encoding, kind, headers: parsed.headers, rows: parsed.rows, fields, mapping, selectedRepKeys: null, repSearch: '' };
       ctx.render();
     });
 
@@ -952,11 +1083,35 @@
       ctx.ui.pendingCsv.kind = kind;
       ctx.ui.pendingCsv.fields = fields;
       ctx.ui.pendingCsv.mapping = mapping;
+      ctx.ui.pendingCsv.selectedRepKeys = null;
       ctx.render();
     });
 
     container.querySelectorAll('.imp-map').forEach(sel => sel.addEventListener('change', () => {
-      if (ctx.ui.pendingCsv) ctx.ui.pendingCsv.mapping[sel.dataset.field] = Number(sel.value);
+      if (ctx.ui.pendingCsv) {
+        ctx.ui.pendingCsv.mapping[sel.dataset.field] = Number(sel.value);
+        if (sel.dataset.field === 'rep') { ctx.ui.pendingCsv.selectedRepKeys = null; ctx.render(); }
+      }
+    }));
+
+    const impRepSearch = container.querySelector('#imp-rep-search');
+    if (impRepSearch && pending) {
+      impRepSearch.addEventListener('input', () => { pending.repSearch = impRepSearch.value; ctx.render(); });
+    }
+    const impRepAll = container.querySelector('#imp-rep-all');
+    if (impRepAll && pending) {
+      impRepAll.addEventListener('click', () => { pending.selectedRepKeys = null; ctx.render(); });
+    }
+    const impRepNone = container.querySelector('#imp-rep-none');
+    if (impRepNone && pending) {
+      impRepNone.addEventListener('click', () => { pending.selectedRepKeys = []; ctx.render(); });
+    }
+    container.querySelectorAll('.imp-rep-chk').forEach(cb => cb.addEventListener('change', () => {
+      let current = pending.selectedRepKeys === null ? new Set(allCsvRepKeys) : new Set(pending.selectedRepKeys);
+      if (cb.checked) current.add(cb.value);
+      else current.delete(cb.value);
+      pending.selectedRepKeys = (allCsvRepKeys.length && current.size === allCsvRepKeys.length) ? null : Array.from(current);
+      ctx.render();
     }));
 
     const confirmBtn = container.querySelector('#imp-confirm');
@@ -966,8 +1121,9 @@
       const mode = container.querySelector('#imp-mode').value;
       const isQt = pending.kind === 'quotations';
       const summaryRe = /^(الاجمالي|المجموع|total|sum|grand total|صف الاجمالي)$/i;
+      const allowedRepKeys = Array.isArray(pending.selectedRepKeys) ? new Set(pending.selectedRepKeys) : null;
 
-      let skipped = 0, added = 0, updated = 0, aliasApplied = 0;
+      let skipped = 0, added = 0, updated = 0, aliasApplied = 0, excludedByRep = 0;
       const items = [];
       pending.rows.forEach((r, idx) => {
         const g = k => (m[k] >= 0 && m[k] < r.length) ? U().cleanDisplay(r[m[k]]) : '';
@@ -978,6 +1134,7 @@
         if (!no && !client) { skipped++; return; }
         const rawRep = g('rep') || 'غير محدد';
         const resolvedRep = useAlias ? R().resolveRepName(state.sales, rawRep) : rawRep;
+        if (allowedRepKeys && !allowedRepKeys.has(U().repExactKey(resolvedRep))) { excludedByRep++; return; }
         if (useAlias && resolvedRep !== rawRep) aliasApplied++;
 
         if (isQt) {
@@ -992,6 +1149,8 @@
           items.push({ id: U().uid('inv'), invoiceNo: no || `INV-${idx + 1}`, date: date || U().todayISO(), client: client || 'غير محدد', rep: resolvedRep, total: U().round2(total), paid: U().round2(paid), remaining: U().round2(rem), notes: '', payments: [] });
         }
       });
+
+      if (!items.length) return ctx.toast('لا توجد سجلات مطابقة للمناديب المحددين.', 'warning');
 
       const arr = isQt ? state.sales.quotations : state.sales.invoices;
       const noField = isQt ? 'quoteNo' : 'invoiceNo';
@@ -1012,7 +1171,7 @@
 
       ctx.ui.pendingCsv = null;
       ctx.save();
-      ctx.toast(`تم الاستيراد: +${added} جديد • ${updated} محدّث • ${skipped} مستبعد • ${aliasApplied} اسم موحّد تلقائيًا`, 'success');
+      ctx.toast(`تم الاستيراد: +${added} جديد • ${updated} محدّث • ${skipped} مستبعد • ${excludedByRep} خارج التحديد • ${aliasApplied} اسم موحّد`, 'success');
       ctx.navigate(isQt ? 'sales-quotes' : 'sales-dash');
     });
   }
@@ -1247,10 +1406,13 @@
       ` : ''}
 
       <div class="card">
-        <div class="card-header">
-          <div class="card-title">نتائج مسؤولي المبيعات (${matchedReps.length})</div>
-          <div class="form-hint">يُظهر كل الشركات المتعامل معها كل مندوب مع عدد النشطة وغير النشطة</div>
-        </div>
+          <div class="card-header">
+            <div class="card-title">نتائج مسؤولي المبيعات (${matchedReps.length})</div>
+            <div class="toolbar-group">
+              <span class="form-hint">يُظهر كل الشركات النشطة وغير النشطة لكل مندوب</span>
+              <button type="button" class="btn btn-primary btn-xs" id="sr-print-current">طباعة النتائج المحددة</button>
+            </div>
+          </div>
         <div class="card-body">
           ${matchedReps.length === 0 ? '<div class="empty-state" style="padding:18px;">لا يوجد مندوب مطابق للبحث.</div>' :
             matchedReps.map(r => {
@@ -1328,19 +1490,36 @@
     `;
 
     const inp = container.querySelector('#smart-search-inp');
-    inp.addEventListener('input', () => {
-      const pos = inp.selectionStart;
-      ctx.ui.smartSearchQuery = inp.value;
-      ctx.render();
-      const next = document.getElementById('smart-search-inp');
-      if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch {} }
-    });
-    container.querySelector('#smart-search-filter').addEventListener('change', e => {
-      ctx.ui.smartSearchFilter = e.target.value;
-      ctx.render();
-    });
+    inp.addEventListener('input', () => { ctx.ui.smartSearchQuery = inp.value; ctx.render(); });
+    container.querySelector('#smart-search-filter').addEventListener('change', e => { ctx.ui.smartSearchFilter = e.target.value; ctx.render(); });
     const clr = container.querySelector('#smart-search-clear');
     if (clr) clr.addEventListener('click', () => { ctx.ui.smartSearchQuery = ''; ctx.render(); });
+    const srPrintBtn = container.querySelector('#sr-print-current');
+    if (srPrintBtn) srPrintBtn.addEventListener('click', () => {
+      if (matchedReps.length >= 1) {
+        const printRows = matchedReps.flatMap(r => (clientsByRep.get(r.key) || []).filter(filterClientRow));
+        const activeCount = printRows.filter(c => c.isActive).length;
+        const inactiveCount = printRows.filter(c => !c.isActive).length;
+        const dueM = printRows.filter(c => c.remaining > 0.01).reduce((s, c) => s + U().toMinor(c.remaining), 0);
+        const bodyHtml = `<table><thead><tr><th>الشركة / العميل</th>${matchedReps.length > 1 ? '<th>المندوب</th>' : ''}<th class="num">الفواتير</th><th class="num">صافي البيع</th><th class="num">المحصل</th><th class="num">المستحق</th><th>آخر فاتورة</th><th>الحالة</th></tr></thead><tbody>${printRows.map(c => `<tr><td class="fw-700">${U().esc(c.client)}</td>${matchedReps.length > 1 ? `<td>${U().esc(c.rep)}</td>` : ''}<td class="num">${c.invCount}</td><td class="num">${U().fmtNum(c.netSales)}</td><td class="num">${U().fmtNum(c.paid)}</td><td class="num fw-700">${U().fmtNum(c.remaining > 0 ? c.remaining : 0)}</td><td class="num" style="text-align:right;">${U().esc(c.lastDate || '-')}</td><td>${c.isActive ? 'نشطة' : `غير نشطة (${c.daysInactive}ي)`}</td></tr>`).join('')}</tbody></table>`;
+        P().openPrintPreview({
+          state,
+          reportTitle: 'كشف الشركات المتعامل معها (نشطة وغير نشطة)',
+          periodLabel: 'كل الفترات',
+          selectedReps: matchedReps.length <= 3 ? matchedReps.map(r => r.name) : [],
+          kpis: [
+            { label: 'إجمالي الشركات', value: U().fmtInt(printRows.length) },
+            { label: 'الشركات النشطة', value: U().fmtInt(activeCount), color: '#0B7A4D' },
+            { label: 'الشركات غير النشطة', value: U().fmtInt(inactiveCount), color: '#B26A0E' },
+            { label: 'المستحق فقط', value: U().fmtMoney(U().fromMinor(dueM), cur), color: '#B83232' }
+          ],
+          bodyHtml, openModalFn: ctx.openModal, closeModalFn: ctx.closeModal
+        });
+      } else {
+        const bodyHtml = `<table><thead><tr><th>الشركة</th><th>المندوب</th><th class="num">الفواتير</th><th class="num">صافي البيع</th><th class="num">المحصل</th><th class="num">المستحق</th><th>الحالة</th></tr></thead><tbody>${matchedCompanies.map(c => `<tr><td class="fw-700">${U().esc(c.client)}</td><td>${U().esc(c.rep)}</td><td class="num">${c.invCount}</td><td class="num">${U().fmtNum(c.netSales)}</td><td class="num">${U().fmtNum(c.paid)}</td><td class="num">${U().fmtNum(c.remaining > 0 ? c.remaining : 0)}</td><td>${c.isActive ? 'نشطة' : 'غير نشطة'}</td></tr>`).join('')}</tbody></table>`;
+        P().openPrintPreview({ state, reportTitle: `نتائج البحث عن: ${rawQ}`, periodLabel: 'كل الفترات', selectedReps: matchedCompanies.length === 1 ? [matchedCompanies[0].client] : [], eyebrowLabel: matchedCompanies.length === 1 ? 'الشركة / العميل' : '', bodyHtml, openModalFn: ctx.openModal, closeModalFn: ctx.closeModal });
+      }
+    });
     container.querySelectorAll('[data-sr-print-rep]').forEach(b => b.addEventListener('click', () => {
       openSalesPrint(ctx, [b.dataset.srPrintRep], 'sales-invoices');
     }));

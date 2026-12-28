@@ -33,11 +33,14 @@
     fuzzyThreshold: 0.76,
     invSearch: '',
     invStatusFilter: 'all',
+    balSearch: '',
+    balStatusFilter: 'all',
     balancesDueOnly: true,
     smartSearchQuery: '',
     smartSearchFilter: 'all',
     pendingCsv: null,
     pendingSupCsv: null,
+    unlockedCustodians: {}, // in-memory session unlock map for PIN-protected custodians
     salesFilters: {
       periodMode: 'all',
       day: '',
@@ -93,19 +96,30 @@
     render();
   }
 
+  function getFilteredDropdownReps() {
+    const allReps = R.getCombinedReps(appState.sales);
+    const q = U.normalizeArabic(document.getElementById('rep-picker-search').value || '');
+    return { allReps, filteredReps: allReps.filter(r => !q || U.normalizeArabic(r.name).includes(q)) };
+  }
+
   function updateSalesFilterBar() {
     const bar = document.getElementById('sales-filter-bar');
     const isSales = ui.view.startsWith('sales-') && ui.view !== 'sales-import' && ui.view !== 'sales-merge' && ui.view !== 'sales-audit' && ui.view !== 'sales-search';
     bar.classList.toggle('hidden', !isSales);
     if (!isSales) return;
 
-    const allReps = R.getCombinedReps(appState.sales);
+    const { allReps, filteredReps } = getFilteredDropdownReps();
     const repPicker = document.getElementById('rep-picker');
     const sel = ui.salesFilters.reps;
     repPicker.classList.toggle('has-selection', sel.length > 0);
     document.getElementById('rep-picker-label').textContent = !sel.length
       ? `جميع المناديب (${allReps.length})`
       : sel.length === 1 ? `مندوب: ${sel[0]}` : `تم تحديد ${sel.length} مناديب`;
+
+    const countLbl = document.getElementById('rep-picker-count-label');
+    if (countLbl) {
+      countLbl.textContent = sel.length ? `محدد: ${sel.length} من ${allReps.length}` : `المعروض: ${filteredReps.length} / ${allReps.length}`;
+    }
 
     const activePill = document.getElementById('active-rep-pill');
     if (sel.length > 0) {
@@ -117,10 +131,8 @@
       activePill.classList.add('hidden');
     }
 
-    const q = U.normalizeArabic(document.getElementById('rep-picker-search').value || '');
     const listEl = document.getElementById('rep-picker-list');
     const selKeys = new Set(sel.map(x => U.repExactKey(x)));
-    const filteredReps = allReps.filter(r => !q || U.normalizeArabic(r.name).includes(q));
     listEl.innerHTML = filteredReps.length === 0
       ? '<div class="empty-state" style="padding:14px;">لا توجد أسماء مطابقة</div>'
       : filteredReps.map(r => `
@@ -160,7 +172,7 @@
     const meta = VIEW_META[ui.view] || VIEW_META['sales-dash'];
     document.getElementById('page-title').textContent = meta.title;
     document.getElementById('page-subtitle').textContent = meta.sub;
-    document.getElementById('brand-company-name').textContent = appState.company.name || 'MA CRC Pro';
+    document.getElementById('brand-company-name').textContent = appState.company.name || 'MA PRO';
 
     const logoBox = document.getElementById('brand-logo-box');
     const desiredLogo = appState.company.logo || 'icons/icon-192.png';
@@ -189,6 +201,12 @@
   }
 
   function render() {
+    // Capture focused search/text input so users can type full names without losing focus!
+    const active = document.activeElement;
+    const savedFocus = (active && active.id && (active.tagName === 'INPUT') && ['search', 'text'].includes(active.type))
+      ? { id: active.id, start: active.selectionStart, end: active.selectionEnd }
+      : null;
+
     updateChrome();
     const container = document.getElementById('app-content');
     switch (ui.view) {
@@ -207,6 +225,20 @@
       case 'settings': OUI.renderSettings(container, ctx); break;
       default: SUI.renderSalesDash(container, ctx);
     }
+
+    // Restore focus & caret position seamlessly
+    if (savedFocus) {
+      const nextEl = document.getElementById(savedFocus.id);
+      if (nextEl && typeof nextEl.focus === 'function') {
+        nextEl.focus();
+        try {
+          const len = nextEl.value.length;
+          const s = savedFocus.start !== null ? Math.min(savedFocus.start, len) : len;
+          const e = savedFocus.end !== null ? Math.min(savedFocus.end, len) : len;
+          nextEl.setSelectionRange(s, e);
+        } catch {}
+      }
+    }
   }
 
   function bindGlobal() {
@@ -221,23 +253,41 @@
       document.getElementById('sidebar-overlay').classList.remove('open');
     });
 
-    // Global Topbar Print Button (automatically uses selected rep banner!)
+    // Global Topbar Print Button (prints ONLY the currently filtered/selected data for ANY page!)
     document.getElementById('global-print-btn').addEventListener('click', () => {
+      if (ui.view === 'suppliers') {
+        const b = document.getElementById('sup-print');
+        if (b) return b.click();
+      }
+      if (ui.view === 'custody') {
+        const b = document.getElementById('cus-print');
+        if (b) return b.click();
+      }
+      if (ui.view === 'sales-search') {
+        const b = document.getElementById('sr-print-current');
+        if (b) return b.click();
+      }
       if (ui.view.startsWith('sales-')) {
         SUI.openSalesPrint(ctx, null, ui.view === 'sales-dash' ? 'sales-invoices' : ui.view);
       } else {
-        navigate('sales-reps');
         SUI.openSalesPrint(ctx, null, 'sales-reps');
       }
     });
 
-    // Rep Multi-Select Dropdown
+    // Rep Multi-Select Dropdown (Select All Visible / Clear / Apply)
     const rpBtn = document.getElementById('rep-picker-btn');
     const rpMenu = document.getElementById('rep-picker-menu');
     rpBtn.addEventListener('click', e => { e.stopPropagation(); rpMenu.classList.toggle('open'); });
     document.addEventListener('click', e => { if (!document.getElementById('rep-picker').contains(e.target)) rpMenu.classList.remove('open'); });
     document.getElementById('rep-picker-search').addEventListener('input', () => updateSalesFilterBar());
+    document.getElementById('rep-picker-select-all').addEventListener('click', () => {
+      const { filteredReps } = getFilteredDropdownReps();
+      const existing = new Set(ui.salesFilters.reps.map(x => U.repExactKey(x)));
+      filteredReps.forEach(r => { if (!existing.has(r.key)) ui.salesFilters.reps.push(r.name); });
+      render();
+    });
     document.getElementById('rep-picker-clear').addEventListener('click', () => { ui.salesFilters.reps = []; render(); });
+    document.getElementById('rep-picker-apply').addEventListener('click', () => { rpMenu.classList.remove('open'); render(); });
     document.getElementById('active-rep-clear-btn').addEventListener('click', () => { ui.salesFilters.reps = []; render(); });
 
     // Period filters
@@ -248,7 +298,7 @@
     document.getElementById('sf-from').addEventListener('change', e => { ui.salesFilters.from = e.target.value; render(); });
     document.getElementById('sf-to').addEventListener('change', e => { ui.salesFilters.to = e.target.value; render(); });
 
-    // PWA Install App Button
+    // PWA Install App Button (MA PRO)
     const installBtn = document.getElementById('btn-install-app');
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
     if (isStandalone && installBtn) installBtn.classList.add('hidden');
@@ -261,7 +311,7 @@
     window.addEventListener('appinstalled', () => {
       deferredInstallPrompt = null;
       if (installBtn) installBtn.classList.add('hidden');
-      toast('تم تثبيت تطبيق MA CRC Pro بنجاح!', 'success');
+      toast('تم تثبيت تطبيق MA PRO بنجاح!', 'success');
     });
 
     if (installBtn) {
@@ -272,17 +322,17 @@
           if (outcome === 'accepted') deferredInstallPrompt = null;
         } else {
           openModal({
-            title: 'تثبيت تطبيق MA CRC Pro على الهاتف أو اللابتوب',
+            title: 'تثبيت تطبيق MA PRO على الهاتف أو اللابتوب',
             size: 'modal-sm',
             bodyHtml: `
               <div style="text-align:center;margin-bottom:14px;">
-                <img src="icons/icon-192.png" alt="MA" style="width:78px;height:78px;border-radius:18px;box-shadow:0 6px 20px rgba(11,37,60,0.22);" />
-                <div class="fw-700 text-navy" style="font-size:1.08rem;margin-top:8px;">MA CRC Pro</div>
+                <img src="icons/icon-192.png" alt="MA PRO" style="width:78px;height:78px;border-radius:18px;box-shadow:0 6px 20px rgba(11,37,60,0.22);" />
+                <div class="fw-700 text-navy" style="font-size:1.12rem;margin-top:8px;">MA PRO</div>
               </div>
               <div class="fs-sm" style="line-height:1.8;">
                 <div class="mb-12"><strong>• على أندرويد (Chrome):</strong> اضغط قائمة النقاط الثلاث <code>⋮</code> ثم اختر <strong>تثبيت التطبيق / إضافة إلى الشاشة الرئيسية</strong>.</div>
                 <div class="mb-12"><strong>• على آيفون / آيباد (Safari):</strong> اضغط زر المشاركة <code>⎋</code> ثم اختر <strong>إضافة إلى الصفحة الرئيسية (Add to Home Screen)</strong>.</div>
-                <div><strong>• على الكمبيوتر / اللابتوب (Chrome / Edge):</strong> اضغط أيقونة التثبيت الموجودة على يسار/يمين شريط العنوان أو من القائمة اختر <strong>Install MA CRC Pro</strong>.</div>
+                <div><strong>• على الكمبيوتر / اللابتوب (Chrome / Edge):</strong> اضغط أيقونة التثبيت الموجودة في شريط العنوان أو من القائمة اختر <strong>Install MA PRO</strong>.</div>
               </div>
             `,
             footerHtml: `<button type="button" class="btn btn-primary" data-close-modal>تم</button>`
