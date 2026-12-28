@@ -1,5 +1,5 @@
 /* MA PRO Service Worker - Network-first so GitHub updates always arrive fresh */
-const CACHE_NAME = 'crc-pro-pwa-v5';
+const CACHE_NAME = 'crc-pro-pwa-v6';
 const CORE_ASSETS = [
   './',
   './index.html',

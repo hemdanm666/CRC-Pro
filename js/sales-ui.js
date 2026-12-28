@@ -775,6 +775,7 @@
         <div class="toolbar-group">
           <button type="button" class="btn btn-secondary btn-sm" id="btn-qt-csv">تصدير CSV</button>
           <button type="button" class="btn btn-primary btn-sm" id="btn-qt-print">طباعة / PDF</button>
+          <button type="button" class="btn btn-danger-soft btn-sm" id="btn-qt-clear-all" title="مسح جميع عروض الأسعار فقط">مسح عروض الأسعار</button>
           <button type="button" class="btn btn-navy btn-sm" id="btn-qt-add">+ عرض سعر جديد</button>
         </div>
       </div>
@@ -809,6 +810,15 @@
       U().exportCSV(`quotations-${U().todayISO()}.csv`, ['رقم العرض', 'التاريخ', 'العميل', 'المندوب', 'القيمة', 'الحالة النصية', 'التقييم الفعلي', 'أيام التحويل'],
         an.evaluatedQuotes.map(q => [q.quoteNo, q.date, q.client, q.rep, q.total, q.statusRaw, q.execCode, q.daysToConvert ?? '']));
       ctx.toast('تم تصدير عروض الأسعار', 'success');
+    });
+    container.querySelector('#btn-qt-clear-all').addEventListener('click', () => {
+      const cnt = (state.sales.quotations || []).length;
+      if (!cnt) return ctx.toast('عروض الأسعار فارغة بالفعل.', 'info');
+      if (!confirm(`تحذير: سيتم مسح جميع عروض الأسعار (${cnt} عرض سعر) نهائيًا دون المساس بالفواتير أو العهد أو الموردين.\nهل أنت متأكد؟`)) return;
+      state.sales.quotations = [];
+      ctx.save();
+      ctx.toast('تم مسح جميع عروض الأسعار بنجاح', 'success');
+      ctx.render();
     });
     container.querySelector('#btn-qt-add').addEventListener('click', () => openAddQuoteModal(ctx));
     container.querySelectorAll('[data-del-qt]').forEach(b => b.addEventListener('click', () => {
@@ -963,6 +973,7 @@
         <div class="toolbar-group">
           <button type="button" class="btn btn-secondary btn-sm" id="btn-inv-csv">تصدير CSV</button>
           <button type="button" class="btn btn-primary btn-sm" id="btn-inv-print">طباعة / PDF</button>
+          <button type="button" class="btn btn-danger-soft btn-sm" id="btn-inv-clear-all" title="مسح جميع فواتير المبيعات فقط">مسح الفواتير</button>
           <button type="button" class="btn btn-navy btn-sm" id="btn-inv-add">+ فاتورة جديدة</button>
         </div>
       </div>
@@ -1007,6 +1018,15 @@
       ctx.render();
     });
     container.querySelector('#btn-inv-print').addEventListener('click', () => openSalesPrint(ctx, null, 'sales-invoices'));
+    container.querySelector('#btn-inv-clear-all').addEventListener('click', () => {
+      const cnt = (state.sales.invoices || []).length;
+      if (!cnt) return ctx.toast('سجل الفواتير فارغ بالفعل.', 'info');
+      if (!confirm(`تحذير: سيتم مسح جميع فواتير المبيعات (${cnt} فاتورة) نهائيًا دون المساس بعروض الأسعار أو العهد أو الموردين.\nهل أنت متأكد؟`)) return;
+      state.sales.invoices = [];
+      ctx.save();
+      ctx.toast('تم مسح جميع فواتير المبيعات بنجاح', 'success');
+      ctx.render();
+    });
     container.querySelector('#btn-inv-add').addEventListener('click', () => openAddInvoiceModal(ctx));
     container.querySelector('#btn-inv-csv').addEventListener('click', () => {
       U().exportCSV(`invoices-${U().todayISO()}.csv`, ['رقم الفاتورة', 'التاريخ', 'العميل', 'المندوب', 'الإجمالي', 'المحصل', 'المتبقي', 'ملاحظات'],

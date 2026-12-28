@@ -255,7 +255,7 @@
                 <input type="date" id="sup-to" class="form-control input-sm" style="width:136px;" value="${U().esc(supTo)}" title="إلى تاريخ" />
               </div>
               <div class="toolbar-group">
-                <button type="button" class="btn btn-danger-soft btn-sm" id="sup-clear-all" title="مسح جميع عمليات الموردين الحالية">مسح البيانات</button>
+                <button type="button" class="btn btn-danger-soft btn-sm" id="sup-clear-all" title="مسح جميع عمليات الموردين فقط">مسح بيانات الموردين</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="sup-csv">تصدير Excel</button>
                 <button type="button" class="btn btn-primary btn-sm" id="sup-print">طباعة التقرير${ctx.ui.supSelectedKeys.length ? ` (${ctx.ui.supSelectedKeys.length})` : ''}</button>
                 <button type="button" class="btn btn-navy btn-sm" id="sup-add">+ عملية مورد</button>
@@ -652,6 +652,7 @@
                   <button type="button" class="btn btn-danger-soft btn-sm" id="cus-add-exp">+ إضافة مصروف</button>
                   <button type="button" class="btn btn-secondary btn-sm" id="cus-csv">Excel</button>
                   <button type="button" class="btn btn-primary btn-sm" id="cus-print">طباعة كشف الحساب</button>
+                  <button type="button" class="btn btn-danger-soft btn-sm" id="cus-clear-data" title="مسح حركات العهدة فقط">مسح بيانات العهدة</button>
                   ${active?.pinHash ? '<button type="button" class="btn btn-ghost btn-xs" id="cus-lock-now" title="قفل العهدة الآن">🔒 قفل</button>' : ''}
                 </div>
               </div>
@@ -903,6 +904,56 @@
         const lockBtn = container.querySelector('#cus-lock-now');
         if (lockBtn) lockBtn.addEventListener('click', () => { delete ctx.ui.unlockedCustodians[active.id]; ctx.render(); });
 
+        const clearCusBtn = container.querySelector('#cus-clear-data');
+        if (clearCusBtn) clearCusBtn.addEventListener('click', () => {
+          const activeCnt = (state.custody.transactions || []).filter(t => active && t.custodianId === active.id).length;
+          const totalCnt = (state.custody.transactions || []).length;
+          const hasOtherLocked = (state.custody.custodians || []).some(c => c.id !== active?.id && c.pinHash && !ctx.ui.unlockedCustodians?.[c.id]);
+          ctx.openModal({
+            title: 'مسح بيانات العهدة فقط',
+            size: 'modal-sm',
+            bodyHtml: `
+              <p class="fs-sm text-secondary mb-12">لن تتأثر الفواتير أو عروض الأسعار أو الموردين أو بنود التصنيفات.</p>
+              <label style="display:flex;align-items:center;gap:8px;padding:9px 10px;background:var(--bg-muted);border:1px solid var(--border);border-radius:8px;margin-bottom:10px;cursor:pointer;font-size:0.84rem;">
+                <input type="checkbox" id="cus-reset-opening" style="accent-color:var(--crimson);width:15px;height:15px;" />
+                <span>تصفير الرصيد الافتتاحي أيضًا إلى 0.00</span>
+              </label>
+              <div class="flex flex-col gap-8" style="display:flex;flex-direction:column;gap:8px;">
+                <button type="button" class="btn btn-danger-soft" id="cus-do-clear-active">مسح حركات «${U().esc(active?.name || 'العهدة الحالية')}» فقط (${activeCnt} حركة)</button>
+                <button type="button" class="btn btn-danger" id="cus-do-clear-all" ${hasOtherLocked ? 'disabled title="افتح جميع العهد المحمية بكلمة سر أولاً"' : ''}>مسح جميع حركات كل العهد (${totalCnt} حركة)</button>
+                ${hasOtherLocked ? '<div class="fs-xs text-warning">يوجد عهدة أخرى محمية بكلمة سر — افتحها أولاً لمسح الكل.</div>' : ''}
+              </div>
+            `,
+            footerHtml: `<button type="button" class="btn btn-secondary" data-close-modal>إلغاء</button>`,
+            onMount: (modal) => {
+              const resetOpen = () => modal.querySelector('#cus-reset-opening').checked;
+              modal.querySelector('#cus-do-clear-active').addEventListener('click', () => {
+                if (!active) return;
+                if (!activeCnt && !resetOpen()) { ctx.closeModal(); return ctx.toast('حركات هذه العهدة فارغة بالفعل.', 'info'); }
+                if (!confirm(`تأكيد نهائي: مسح حركات العهدة «${active.name}» (${activeCnt} حركة)؟`)) return;
+                state.custody.transactions = (state.custody.transactions || []).filter(t => t.custodianId !== active.id);
+                if (resetOpen()) {
+                  const raw = (state.custody.custodians || []).find(c => c.id === active.id);
+                  if (raw) raw.openingBalance = 0;
+                }
+                ctx.save(); ctx.closeModal();
+                ctx.toast(`تم مسح بيانات العهدة «${active.name}» بنجاح`, 'success');
+                ctx.render();
+              });
+              const allBtn = modal.querySelector('#cus-do-clear-all');
+              if (allBtn && !allBtn.disabled) allBtn.addEventListener('click', () => {
+                if (!totalCnt && !resetOpen()) { ctx.closeModal(); return ctx.toast('جميع حركات العهد فارغة بالفعل.', 'info'); }
+                if (!confirm(`تأكيد نهائي: مسح جميع حركات كل العهد (${totalCnt} حركة)؟`)) return;
+                state.custody.transactions = [];
+                if (resetOpen()) (state.custody.custodians || []).forEach(c => { c.openingBalance = 0; });
+                ctx.save(); ctx.closeModal();
+                ctx.toast('تم مسح جميع حركات العهد بنجاح', 'success');
+                ctx.render();
+              });
+            }
+          });
+        });
+
         container.querySelector('#cus-add-inc').addEventListener('click', () => openTxModal(null, 'income'));
         container.querySelector('#cus-add-exp').addEventListener('click', () => openTxModal(null, 'expense'));
         container.querySelectorAll('[data-edit-tx]').forEach(b => b.addEventListener('click', () => {
@@ -1054,7 +1105,48 @@
             <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;" />
             <div class="flex flex-wrap gap-8">
               <button type="button" class="btn btn-secondary btn-sm" id="st-load-demo">إعادة تحميل بيانات تجريبية</button>
-              <button type="button" class="btn btn-danger-soft btn-sm" id="st-wipe">مسح والبدء بملف فارغ</button>
+              <button type="button" class="btn btn-danger-soft btn-sm" id="st-wipe">مسح الكل والبدء بملف فارغ</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-header">
+          <div>
+            <div class="card-title">مسح بيانات قسم محدد فقط</div>
+            <div class="card-subtitle">امسح بيانات أي قسم بشكل مستقل دون التأثير على باقي الأقسام</div>
+          </div>
+        </div>
+        <div class="card-body">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">
+            <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--bg-muted);display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+              <div>
+                <div class="fw-700 text-navy">فواتير المبيعات</div>
+                <div class="fs-xs text-muted">${(state.sales.invoices || []).length} فاتورة حاليًا</div>
+              </div>
+              <button type="button" class="btn btn-danger-soft btn-sm" id="st-clear-invoices">مسح الفواتير فقط</button>
+            </div>
+            <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--bg-muted);display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+              <div>
+                <div class="fw-700 text-navy">عروض الأسعار</div>
+                <div class="fs-xs text-muted">${(state.sales.quotations || []).length} عرض سعر حاليًا</div>
+              </div>
+              <button type="button" class="btn btn-danger-soft btn-sm" id="st-clear-quotes">مسح عروض الأسعار فقط</button>
+            </div>
+            <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--bg-muted);display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+              <div>
+                <div class="fw-700 text-navy">العهد النقدية (الحركات)</div>
+                <div class="fs-xs text-muted">${(state.custody.transactions || []).length} حركة عهدة حاليًا</div>
+              </div>
+              <button type="button" class="btn btn-danger-soft btn-sm" id="st-clear-custody">مسح حركات العهد فقط</button>
+            </div>
+            <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--bg-muted);display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+              <div>
+                <div class="fw-700 text-navy">الموردون (العمليات)</div>
+                <div class="fs-xs text-muted">${(state.suppliers.operations || []).length} عملية مورد حاليًا</div>
+              </div>
+              <button type="button" class="btn btn-danger-soft btn-sm" id="st-clear-suppliers">مسح بيانات الموردين فقط</button>
             </div>
           </div>
         </div>
@@ -1110,6 +1202,40 @@
       if (!confirm('تحذير: سيتم مسح جميع البيانات الحالية. متابعة؟')) return;
       ctx.setState(global.CrcState.createDefaultState());
       ctx.save(); ctx.toast('تم تصفير البيانات', 'info'); ctx.navigate('sales-import');
+    });
+
+    container.querySelector('#st-clear-invoices').addEventListener('click', () => {
+      const cnt = (state.sales.invoices || []).length;
+      if (!cnt) return ctx.toast('سجل الفواتير فارغ بالفعل.', 'info');
+      if (!confirm(`تحذير: سيتم مسح جميع فواتير المبيعات (${cnt} فاتورة) فقط دون المساس بباقي الأقسام. متابعة؟`)) return;
+      state.sales.invoices = []; ctx.save(); ctx.toast('تم مسح فواتير المبيعات بنجاح', 'success'); ctx.render();
+    });
+
+    container.querySelector('#st-clear-quotes').addEventListener('click', () => {
+      const cnt = (state.sales.quotations || []).length;
+      if (!cnt) return ctx.toast('عروض الأسعار فارغة بالفعل.', 'info');
+      if (!confirm(`تحذير: سيتم مسح جميع عروض الأسعار (${cnt} عرض سعر) فقط دون المساس بباقي الأقسام. متابعة؟`)) return;
+      state.sales.quotations = []; ctx.save(); ctx.toast('تم مسح عروض الأسعار بنجاح', 'success'); ctx.render();
+    });
+
+    container.querySelector('#st-clear-custody').addEventListener('click', () => {
+      const locked = (state.custody.custodians || []).filter(c => c.pinHash && !ctx.ui.unlockedCustodians?.[c.id]);
+      if (locked.length) {
+        return ctx.toast(`يوجد عهدة محمية بكلمة سر (${locked[0].name}) — افتحها من صفحة العهد أولاً قبل المسح.`, 'warning');
+      }
+      const cnt = (state.custody.transactions || []).length;
+      if (!cnt) return ctx.toast('حركات العهد فارغة بالفعل.', 'info');
+      if (!confirm(`تحذير: سيتم مسح جميع حركات العهد النقدية (${cnt} حركة) فقط دون المساس بباقي الأقسام. متابعة؟`)) return;
+      state.custody.transactions = []; ctx.save(); ctx.toast('تم مسح حركات العهد بنجاح', 'success'); ctx.render();
+    });
+
+    container.querySelector('#st-clear-suppliers').addEventListener('click', () => {
+      const cnt = (state.suppliers.operations || []).length;
+      if (!cnt) return ctx.toast('بيانات الموردين فارغة بالفعل.', 'info');
+      if (!confirm(`تحذير: سيتم مسح جميع عمليات الموردين (${cnt} عملية) فقط دون المساس بباقي الأقسام. متابعة؟`)) return;
+      state.suppliers.operations = [];
+      ctx.ui.supSelectedKeys = [];
+      ctx.save(); ctx.toast('تم مسح بيانات الموردين بنجاح', 'success'); ctx.render();
     });
   }
 
