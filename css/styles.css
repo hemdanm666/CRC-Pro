@@ -361,6 +361,37 @@ a { color: var(--teal); text-decoration: none; }
 .rep-picker-item input { accent-color: var(--teal); width: 15px; height: 15px; }
 .rep-picker-foot { padding: 8px 10px; border-top: 1px solid var(--border); background: var(--bg-muted); display: flex; justify-content: space-between; align-items: center; font-size: 0.76rem; color: var(--text-muted); }
 
+/* Reusable Multi-Select Payment Status Dropdown */
+.status-picker { position: relative; display: inline-block; min-width: 175px; }
+.status-picker-btn {
+  width: 100%; height: 32px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  background: #fff; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  padding: 0 10px; cursor: pointer; font-family: inherit; font-size: 0.81rem; font-weight: 600; color: var(--text);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.status-picker-btn:hover { border-color: var(--teal); }
+.status-picker.has-selection .status-picker-btn {
+  border-color: var(--teal); background: #F0FAF9; color: var(--teal-dark);
+}
+.status-picker-btn .sp-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-picker-menu {
+  display: none; position: absolute; top: calc(100% + 5px); right: 0; min-width: 220px; z-index: 65;
+  background: #fff; border: 1px solid var(--border-strong); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg); flex-direction: column; overflow: hidden;
+}
+.status-picker-menu.open { display: flex; }
+.status-picker-list { padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.status-picker-item {
+  display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 6px;
+  cursor: pointer; font-size: 0.83rem; font-weight: 600; color: var(--text);
+}
+.status-picker-item:hover { background: var(--bg-hover); }
+.status-picker-item input { accent-color: var(--teal); width: 15px; height: 15px; cursor: pointer; }
+.status-picker-foot {
+  padding: 7px 9px; border-top: 1px solid var(--border); background: var(--bg-muted);
+  display: flex; justify-content: space-between; align-items: center; gap: 6px;
+}
+
 /* Content */
 .content { padding: 18px 22px 42px; max-width: 1480px; width: 100%; margin: 0 auto; }
 

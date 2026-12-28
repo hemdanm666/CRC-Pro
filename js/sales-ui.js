@@ -18,6 +18,101 @@
     return '<span class="badge badge-danger">غير مدفوعة</span>';
   }
 
+  function normalizeStatusArr(val) {
+    if (Array.isArray(val)) return val.filter(Boolean);
+    if (typeof val === 'string' && val && val !== 'all') return [val];
+    return [];
+  }
+
+  function formatStatusSelectionLabel(selected, options, allLabel) {
+    const sel = normalizeStatusArr(selected);
+    if (sel.length === 0 || sel.length === options.length) return allLabel;
+    const labels = options.filter(o => sel.includes(o.value)).map(o => o.shortLabel || o.label);
+    return labels.join(' + ');
+  }
+
+  function renderStatusPickerHtml(id, selected, options, allLabel, isOpen) {
+    const sel = normalizeStatusArr(selected);
+    const hasSel = sel.length > 0 && sel.length < options.length;
+    const labelText = hasSel ? formatStatusSelectionLabel(sel, options, allLabel) : allLabel;
+    return `
+      <div class="status-picker ${hasSel ? 'has-selection' : ''}" id="${id}">
+        <button type="button" class="status-picker-btn" id="${id}-btn" aria-haspopup="true" aria-expanded="${isOpen ? 'true' : 'false'}">
+          <span class="sp-label">${U().esc(labelText)}</span>
+          <span style="font-size:0.7rem;opacity:0.7;">▾</span>
+        </button>
+        <div class="status-picker-menu ${isOpen ? 'open' : ''}" id="${id}-menu">
+          <div class="status-picker-list">
+            ${options.map(opt => {
+              const checked = sel.includes(opt.value);
+              return `<label class="status-picker-item">
+                <input type="checkbox" class="${id}-chk" value="${U().esc(opt.value)}" ${checked ? 'checked' : ''} />
+                <span>${U().esc(opt.label)}</span>
+              </label>`;
+            }).join('')}
+          </div>
+          <div class="status-picker-foot">
+            <div class="flex gap-4">
+              <button type="button" class="btn btn-ghost btn-xs" id="${id}-all">إظهار الكل</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="${id}-clear">مسح</button>
+            </div>
+            <button type="button" class="btn btn-primary btn-xs" id="${id}-done">تم</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function bindStatusPicker(container, id, ctx, selected, options, onChange) {
+    const root = container.querySelector(`#${id}`);
+    if (!root) return;
+    const btn = root.querySelector(`#${id}-btn`);
+    const menu = root.querySelector(`#${id}-menu`);
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      const willOpen = !menu.classList.contains('open');
+      document.querySelectorAll('.status-picker-menu.open').forEach(m => m.classList.remove('open'));
+      ctx.ui.openStatusPicker = willOpen ? id : null;
+      if (willOpen) menu.classList.add('open');
+    });
+    menu.addEventListener('click', e => e.stopPropagation());
+    root.querySelectorAll(`.${id}-chk`).forEach(cb => {
+      cb.addEventListener('change', () => {
+        const cur = new Set(normalizeStatusArr(selected));
+        if (cb.checked) cur.add(cb.value);
+        else cur.delete(cb.value);
+        const next = options.map(o => o.value).filter(v => cur.has(v));
+        ctx.ui.openStatusPicker = id;
+        onChange(next.length === options.length ? [] : next);
+      });
+    });
+    root.querySelector(`#${id}-all`).addEventListener('click', () => {
+      ctx.ui.openStatusPicker = id;
+      onChange([]);
+    });
+    root.querySelector(`#${id}-clear`).addEventListener('click', () => {
+      ctx.ui.openStatusPicker = id;
+      onChange([]);
+    });
+    root.querySelector(`#${id}-done`).addEventListener('click', () => {
+      ctx.ui.openStatusPicker = null;
+      menu.classList.remove('open');
+    });
+  }
+
+  const BAL_STATUS_OPTIONS = [
+    { value: 'paid', label: 'مدفوع بالكامل', shortLabel: 'مدفوع' },
+    { value: 'partial', label: 'مدفوع جزئي', shortLabel: 'مدفوع جزئي' },
+    { value: 'unpaid', label: 'غير مدفوع', shortLabel: 'غير مدفوع' }
+  ];
+
+  const INV_STATUS_OPTIONS = [
+    { value: 'paid', label: 'مدفوعة', shortLabel: 'مدفوعة' },
+    { value: 'partial', label: 'مدفوعة جزئيًا', shortLabel: 'جزئية' },
+    { value: 'unpaid', label: 'غير مدفوعة', shortLabel: 'غير مدفوعة' },
+    { value: 'return', label: 'مرتجع / دائن', shortLabel: 'مرتجع' }
+  ];
+
   function execBadge(q) {
     if (q.execCode === 'direct_same_rep') {
       return `<span class="badge badge-success">✓ مباشر (نفس المندوب)</span>${q.daysToConvert !== null ? `<div class="fs-xs text-muted">${q.daysToConvert} يوم</div>` : ''}`;
@@ -140,8 +235,10 @@
       </table>`;
     } else if (view === 'sales-balances') {
       const balQ = U().normalizeArabic(ui.balSearch || '');
-      const balSt = ui.balStatusFilter || 'all';
-      const dueOnly = balSt === 'paid' ? false : (ui.balancesDueOnly !== false);
+      const balStArr = normalizeStatusArr(ui.balStatusFilter);
+      const includesPaid = balStArr.includes('paid');
+      const hasStatusPick = balStArr.length > 0 && balStArr.length < BAL_STATUS_OPTIONS.length;
+      const dueOnly = includesPaid ? false : (hasStatusPick ? true : (ui.balancesDueOnly !== false));
       const clientPayStatus = (c) => {
         if (c.remaining <= 0.01) return 'paid';
         if (c.paid > 0.01) return 'partial';
@@ -149,7 +246,7 @@
       };
       const rows = an.clients
         .filter(c => !balQ || U().normalizeArabic(c.client).includes(balQ) || U().normalizeArabic(c.rep).includes(balQ))
-        .filter(c => balSt === 'all' || clientPayStatus(c) === balSt)
+        .filter(c => !hasStatusPick || balStArr.includes(clientPayStatus(c)))
         .filter(c => !dueOnly || c.remaining > 0.01);
       const dueTotalM = rows.filter(c => c.remaining > 0.01).reduce((s, c) => s + U().toMinor(c.remaining), 0);
       const b0M = rows.reduce((s, c) => s + U().toMinor(c.b0), 0);
@@ -157,8 +254,9 @@
       const b60M = rows.reduce((s, c) => s + U().toMinor(c.b60), 0);
       const b90M = rows.reduce((s, c) => s + U().toMinor(c.b90), 0);
       const netM = rows.reduce((s, c) => s + U().toMinor(c.netSales), 0);
-      const paidM = rows.reduce((s, c) => s + U().toMinor(c.paid), 0);
-      const stLbl = balSt === 'paid' ? 'مدفوعة' : balSt === 'partial' ? 'مدفوعة جزئيًا' : balSt === 'unpaid' ? 'غير مدفوعة' : dueOnly ? 'المستحق عليهم فقط' : 'الكل';
+      const stLbl = hasStatusPick
+        ? formatStatusSelectionLabel(balStArr, BAL_STATUS_OPTIONS, 'الكل')
+        : (dueOnly ? 'المستحق عليهم فقط' : 'الكل');
       reportTitle = `تقرير أرصدة وأعمار العملاء (${stLbl})`;
       defaultOrientation = 'landscape';
       kpis.splice(0, kpis.length,
@@ -169,24 +267,25 @@
         { label: 'أكثر من 60 يوم', value: U().fmtMoney(U().fromMinor(b60M + b90M), cur), color: '#B83232' }
       );
       bodyHtml = `<table>
-        <thead><tr><th>العميل</th><th>المندوب</th><th class="num">الفواتير</th><th class="num">صافي البيع</th><th class="num">المحصل</th><th class="num">المستحق</th><th class="num">0-30</th><th class="num">31-60</th><th class="num">61-90</th><th class="num">+90</th></tr></thead>
-        <tbody>${rows.length === 0 ? '<tr><td colspan="10" style="text-align:center;padding:16px;">لا توجد بيانات مطابقة للفلتر.</td></tr>' : rows.map(c => `<tr>
+        <thead><tr><th>العميل</th><th>المندوب</th><th class="num">الفواتير</th><th class="num">صافي البيع</th><th class="num">المستحق فقط</th><th class="num">0-30</th><th class="num">31-60</th><th class="num">61-90</th><th class="num">+90</th></tr></thead>
+        <tbody>${rows.length === 0 ? '<tr><td colspan="9" style="text-align:center;padding:16px;">لا توجد بيانات مطابقة للفلتر.</td></tr>' : rows.map(c => `<tr>
           <td class="fw-700">${U().esc(c.client)}</td><td>${U().esc(c.rep)}</td><td class="num">${c.invCount}</td>
-          <td class="num">${U().fmtNum(c.netSales)}</td><td class="num">${U().fmtNum(c.paid)}</td><td class="num fw-700">${U().fmtNum(c.remaining > 0 ? c.remaining : 0)}</td>
+          <td class="num">${U().fmtNum(c.netSales)}</td><td class="num fw-700">${U().fmtNum(c.remaining > 0 ? c.remaining : 0)}</td>
           <td class="num">${U().fmtNum(c.b0)}</td><td class="num">${U().fmtNum(c.b30)}</td><td class="num">${U().fmtNum(c.b60)}</td><td class="num">${U().fmtNum(c.b90)}</td>
         </tr>`).join('')}</tbody>
         <tfoot><tr>
-          <td colspan="3">الإجمالي (${U().esc(stLbl)})</td><td class="num">${U().fmtNum(U().fromMinor(netM))}</td><td class="num">${U().fmtNum(U().fromMinor(paidM))}</td>
+          <td colspan="3">الإجمالي (${U().esc(stLbl)})</td><td class="num">${U().fmtNum(U().fromMinor(netM))}</td>
           <td class="num">${U().fmtMoney(U().fromMinor(dueTotalM), cur)}</td><td class="num">${U().fmtNum(U().fromMinor(b0M))}</td>
           <td class="num">${U().fmtNum(U().fromMinor(b30M))}</td><td class="num">${U().fmtNum(U().fromMinor(b60M))}</td><td class="num">${U().fmtNum(U().fromMinor(b90M))}</td>
         </tr></tfoot>
       </table>`;
     } else {
-      // Detailed Invoices table — strictly respects active search & status filters!
+      // Detailed Invoices table — strictly respects active search & multi-select status filters!
       const invQ = U().normalizeArabic(ui.invSearch || '');
-      const invSt = ui.invStatusFilter || 'all';
+      const invStArr = normalizeStatusArr(ui.invStatusFilter);
+      const hasInvStPick = view === 'sales-invoices' && invStArr.length > 0 && invStArr.length < INV_STATUS_OPTIONS.length;
       const filteredInvs = view === 'sales-invoices'
-        ? invs.filter(i => invSt === 'all' || R().invoiceStatus(i) === invSt)
+        ? invs.filter(i => !hasInvStPick || invStArr.includes(R().invoiceStatus(i)))
               .filter(i => !invQ || U().normalizeArabic(i.invoiceNo).includes(invQ) || U().normalizeArabic(i.client).includes(invQ) || U().normalizeArabic(i.rep).includes(invQ))
         : invs;
       const fNetM = filteredInvs.reduce((s, i) => s + U().toMinor(i.total), 0);
@@ -201,7 +300,8 @@
         { label: 'نسبة التحصيل', value: U().fmtPct(fRate) },
         { label: 'عدد الفواتير', value: U().fmtInt(filteredInvs.length) }
       );
-      reportTitle = selectedReps.length === 1 ? 'كشف مبيعات وتحصيلات المندوب' : 'كشف فواتير المبيعات التفصيلي';
+      const invStLbl = hasInvStPick ? ` (${formatStatusSelectionLabel(invStArr, INV_STATUS_OPTIONS, 'الكل')})` : '';
+      reportTitle = (selectedReps.length === 1 ? 'كشف مبيعات وتحصيلات المندوب' : 'كشف فواتير المبيعات التفصيلي') + invStLbl;
       bodyHtml = `<table>
         <thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>العميل</th>${selectedReps.length !== 1 ? '<th>المندوب</th>' : ''}<th class="num">الإجمالي</th><th class="num">المحصل</th><th class="num">المتبقي</th><th>الحالة</th></tr></thead>
         <tbody>${filteredInvs.length === 0 ? '<tr><td colspan="8" style="text-align:center;padding:18px;">لا توجد فواتير مطابقة للفلتر المحدد.</td></tr>' :
@@ -725,8 +825,10 @@
     const { invs, qts } = getFiltered(state, ctx.ui);
     const an = R().computeFullAnalytics(state.sales, invs, qts);
     const balQ = U().normalizeArabic(ctx.ui.balSearch || '');
-    const balSt = ctx.ui.balStatusFilter || 'all';
-    const dueOnly = balSt === 'paid' ? false : (ctx.ui.balancesDueOnly !== false);
+    const balStArr = normalizeStatusArr(ctx.ui.balStatusFilter);
+    const includesPaid = balStArr.includes('paid');
+    const hasStatusPick = balStArr.length > 0 && balStArr.length < BAL_STATUS_OPTIONS.length;
+    const dueOnly = includesPaid ? false : (hasStatusPick ? true : (ctx.ui.balancesDueOnly !== false));
 
     const clientPayStatus = (c) => {
       if (c.remaining <= 0.01) return 'paid';
@@ -743,7 +845,7 @@
 
     const baseRows = an.clients
       .filter(c => !balQ || U().normalizeArabic(c.client).includes(balQ) || U().normalizeArabic(c.rep).includes(balQ))
-      .filter(c => balSt === 'all' || clientPayStatus(c) === balSt);
+      .filter(c => !hasStatusPick || balStArr.includes(clientPayStatus(c)));
 
     const dueClientsCount = an.clients.filter(c => c.remaining > 0.01).length;
     const displayRows = dueOnly ? baseRows.filter(c => c.remaining > 0.01) : baseRows;
@@ -766,14 +868,9 @@
       <div class="toolbar">
         <div class="toolbar-group">
           <input type="search" id="bal-q" class="form-control input-sm" style="min-width:210px;" placeholder="بحث باسم العميل أو المندوب..." value="${U().esc(ctx.ui.balSearch || '')}" autocomplete="off" />
-          <select id="bal-status" class="form-control input-sm" style="width:145px;">
-            <option value="all" ${balSt === 'all' ? 'selected' : ''}>كل الحالات</option>
-            <option value="paid" ${balSt === 'paid' ? 'selected' : ''}>مدفوع بالكامل</option>
-            <option value="partial" ${balSt === 'partial' ? 'selected' : ''}>مدفوع جزئي</option>
-            <option value="unpaid" ${balSt === 'unpaid' ? 'selected' : ''}>غير مدفوع</option>
-          </select>
-          <label style="display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid var(--border-strong);border-radius:6px;padding:5px 9px;cursor:pointer;font-size:0.81rem;font-weight:600;${balSt === 'paid' ? 'opacity:0.55;' : ''}">
-            <input type="checkbox" id="chk-bal-due-only" ${dueOnly ? 'checked' : ''} ${balSt === 'paid' ? 'disabled' : ''} style="accent-color:var(--teal);width:14px;height:14px;" />
+          ${renderStatusPickerHtml('bal-status-picker', balStArr, BAL_STATUS_OPTIONS, 'كل حالات الدفع', ctx.ui.openStatusPicker === 'bal-status-picker')}
+          <label style="display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid var(--border-strong);border-radius:6px;padding:5px 9px;cursor:pointer;font-size:0.81rem;font-weight:600;${includesPaid ? 'opacity:0.55;' : ''}">
+            <input type="checkbox" id="chk-bal-due-only" ${dueOnly ? 'checked' : ''} ${includesPaid ? 'disabled' : ''} style="accent-color:var(--teal);width:14px;height:14px;" />
             <span>المستحق عليهم فقط (${dueClientsCount})</span>
           </label>
         </div>
@@ -823,18 +920,18 @@
       </div>
     `;
     container.querySelector('#bal-q').addEventListener('input', e => { ctx.ui.balSearch = e.target.value; ctx.render(); });
-    container.querySelector('#bal-status').addEventListener('change', e => {
-      ctx.ui.balStatusFilter = e.target.value;
-      if (e.target.value === 'paid') ctx.ui.balancesDueOnly = false;
-      else if (e.target.value === 'partial' || e.target.value === 'unpaid') ctx.ui.balancesDueOnly = true;
+    bindStatusPicker(container, 'bal-status-picker', ctx, balStArr, BAL_STATUS_OPTIONS, (nextArr) => {
+      ctx.ui.balStatusFilter = nextArr;
+      if (nextArr.includes('paid')) ctx.ui.balancesDueOnly = false;
+      else if (nextArr.length > 0) ctx.ui.balancesDueOnly = true;
       ctx.render();
     });
     container.querySelector('#chk-bal-due-only').addEventListener('change', e => { ctx.ui.balancesDueOnly = e.target.checked; ctx.render(); });
     container.querySelector('#btn-bal-print').addEventListener('click', () => openSalesPrint(ctx, null, 'sales-balances'));
     container.querySelector('#btn-bal-csv').addEventListener('click', () => {
-      U().exportCSV(`client-aging-${U().todayISO()}.csv`, ['العميل', 'المندوب', 'الفواتير', 'المحصل', 'المستحق فقط', '0-30', '31-60', '61-90', '+90', 'حالة الدفع', 'آخر فاتورة'],
-        [...displayRows.map(c => [c.client, c.rep, c.invCount, c.paid, c.remaining > 0 ? c.remaining : 0, c.b0, c.b30, c.b60, c.b90, clientPayStatus(c), c.lastDate]),
-         ['الإجمالي (المستحق فقط)', '', '', U().fromMinor(paidSumM), U().fromMinor(dueTotalM), U().fromMinor(b0M), U().fromMinor(b30M), U().fromMinor(b60M), U().fromMinor(b90M), '', '']]);
+      U().exportCSV(`client-aging-${U().todayISO()}.csv`, ['العميل', 'المندوب', 'الفواتير', 'المستحق فقط', '0-30', '31-60', '61-90', '+90', 'حالة الدفع', 'آخر فاتورة'],
+        [...displayRows.map(c => [c.client, c.rep, c.invCount, c.remaining > 0 ? c.remaining : 0, c.b0, c.b30, c.b60, c.b90, clientPayStatus(c), c.lastDate]),
+         ['الإجمالي (المستحق فقط)', '', '', U().fromMinor(dueTotalM), U().fromMinor(b0M), U().fromMinor(b30M), U().fromMinor(b60M), U().fromMinor(b90M), '', '']]);
       ctx.toast('تم تصدير تقرير أرصدة وأعمار العملاء', 'success');
     });
   }
@@ -845,10 +942,11 @@
     const cur = state.company.currency || 'ر.س';
     const { invs } = getFiltered(state, ctx.ui);
     const q = U().normalizeArabic(ctx.ui.invSearch || '');
-    const stFilter = ctx.ui.invStatusFilter || 'all';
+    const invStArr = normalizeStatusArr(ctx.ui.invStatusFilter);
+    const hasInvStPick = invStArr.length > 0 && invStArr.length < INV_STATUS_OPTIONS.length;
 
     const list = invs
-      .filter(i => stFilter === 'all' || R().invoiceStatus(i) === stFilter)
+      .filter(i => !hasInvStPick || invStArr.includes(R().invoiceStatus(i)))
       .filter(i => !q || U().normalizeArabic(i.invoiceNo).includes(q) || U().normalizeArabic(i.client).includes(q) || U().normalizeArabic(i.rep).includes(q))
       .sort((a, b) => b.date.localeCompare(a.date) || b.invoiceNo.localeCompare(a.invoiceNo));
 
@@ -860,13 +958,7 @@
       <div class="toolbar">
         <div class="toolbar-group">
           <input type="search" id="inv-q" class="form-control input-sm" style="min-width:220px;" placeholder="بحث برقم الفاتورة أو العميل..." value="${U().esc(ctx.ui.invSearch || '')}" />
-          <select id="inv-st" class="form-control input-sm" style="width:140px;">
-            <option value="all" ${stFilter === 'all' ? 'selected' : ''}>كل الحالات</option>
-            <option value="paid" ${stFilter === 'paid' ? 'selected' : ''}>مدفوعة</option>
-            <option value="partial" ${stFilter === 'partial' ? 'selected' : ''}>جزئية</option>
-            <option value="unpaid" ${stFilter === 'unpaid' ? 'selected' : ''}>غير مدفوعة</option>
-            <option value="return" ${stFilter === 'return' ? 'selected' : ''}>مرتجع / دائن</option>
-          </select>
+          ${renderStatusPickerHtml('inv-status-picker', invStArr, INV_STATUS_OPTIONS, 'كل الحالات', ctx.ui.openStatusPicker === 'inv-status-picker')}
         </div>
         <div class="toolbar-group">
           <button type="button" class="btn btn-secondary btn-sm" id="btn-inv-csv">تصدير CSV</button>
@@ -910,7 +1002,10 @@
       </div>
     `;
     container.querySelector('#inv-q').addEventListener('input', e => { ctx.ui.invSearch = e.target.value; ctx.render(); });
-    container.querySelector('#inv-st').addEventListener('change', e => { ctx.ui.invStatusFilter = e.target.value; ctx.render(); });
+    bindStatusPicker(container, 'inv-status-picker', ctx, invStArr, INV_STATUS_OPTIONS, (nextArr) => {
+      ctx.ui.invStatusFilter = nextArr;
+      ctx.render();
+    });
     container.querySelector('#btn-inv-print').addEventListener('click', () => openSalesPrint(ctx, null, 'sales-invoices'));
     container.querySelector('#btn-inv-add').addEventListener('click', () => openAddInvoiceModal(ctx));
     container.querySelector('#btn-inv-csv').addEventListener('click', () => {

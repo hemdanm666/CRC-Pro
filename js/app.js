@@ -32,9 +32,10 @@
     view: 'sales-dash',
     fuzzyThreshold: 0.76,
     invSearch: '',
-    invStatusFilter: 'all',
+    invStatusFilter: [],
     balSearch: '',
-    balStatusFilter: 'all',
+    balStatusFilter: [],
+    openStatusPicker: null,
     balancesDueOnly: true,
     smartSearchQuery: '',
     smartSearchFilter: 'all',
@@ -278,7 +279,13 @@
     const rpBtn = document.getElementById('rep-picker-btn');
     const rpMenu = document.getElementById('rep-picker-menu');
     rpBtn.addEventListener('click', e => { e.stopPropagation(); rpMenu.classList.toggle('open'); });
-    document.addEventListener('click', e => { if (!document.getElementById('rep-picker').contains(e.target)) rpMenu.classList.remove('open'); });
+    document.addEventListener('click', e => {
+      if (!document.getElementById('rep-picker').contains(e.target)) rpMenu.classList.remove('open');
+      if (ui.openStatusPicker && !e.target.closest('.status-picker')) {
+        ui.openStatusPicker = null;
+        document.querySelectorAll('.status-picker-menu.open').forEach(m => m.classList.remove('open'));
+      }
+    });
     document.getElementById('rep-picker-search').addEventListener('input', () => updateSalesFilterBar());
     document.getElementById('rep-picker-select-all').addEventListener('click', () => {
       const { filteredReps } = getFilteredDropdownReps();
