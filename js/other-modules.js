@@ -1090,12 +1090,15 @@
         <div class="card">
           <div class="card-header"><div class="card-title">النسخ الاحتياطي وتطبيق MA PRO</div><span class="badge badge-info">${kb} KB</span></div>
           <div class="card-body fs-sm">
-            <div class="flex-center gap-12 mb-12" style="padding:10px;background:var(--bg-muted);border-radius:8px;border:1px solid var(--border);">
-              <img src="icons/icon-192.png" alt="MA PRO" style="width:46px;height:46px;border-radius:10px;" />
-              <div>
-                <div class="fw-700 text-navy">MA PRO (تطبيق ويب PWA)</div>
-                <div class="fs-xs text-muted">يظهر على الجوال وسطح المكتب باسم MA PRO وأيقونتك</div>
+            <div class="flex-center gap-12 mb-12" style="padding:10px;background:var(--bg-muted);border-radius:8px;border:1px solid var(--border);justify-content:space-between;flex-wrap:wrap;">
+              <div class="flex-center gap-12">
+                <img src="icons/icon-192.png" alt="MA PRO" style="width:46px;height:46px;border-radius:10px;" />
+                <div>
+                  <div class="fw-700 text-navy">MA PRO (تطبيق ويب PWA) <span class="badge badge-teal">${U().esc(global.MA_PRO_VERSION || 'v7')}</span></div>
+                  <div class="fs-xs text-muted">يحدّث النسخة فورًا بدون حذف التطبيق أو مسح بياناتك</div>
+                </div>
               </div>
+              <button type="button" class="btn btn-primary btn-sm" id="st-update-app">↻ تحديث التطبيق الآن</button>
             </div>
             <p class="mb-12 text-secondary">متوافق 100% مع نسخ <strong>JSON</strong> من نظام <strong>CRC الأصلي</strong>.</p>
             <div class="flex flex-wrap gap-8 mb-16">
@@ -1170,6 +1173,12 @@
       const r = new FileReader();
       r.onload = () => { c.logo = r.result; ctx.save(); ctx.toast('تم رفع الشعار', 'success'); ctx.render(); };
       r.readAsDataURL(f);
+    });
+
+    const stUpd = container.querySelector('#st-update-app');
+    if (stUpd) stUpd.addEventListener('click', () => {
+      if (typeof global.maProCheckAndUpdate === 'function') global.maProCheckAndUpdate();
+      else location.reload();
     });
 
     container.querySelector('#st-exp-json').addEventListener('click', () => {

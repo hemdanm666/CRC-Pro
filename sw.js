@@ -1,5 +1,6 @@
-/* MA PRO Service Worker - Network-first so GitHub updates always arrive fresh */
-const CACHE_NAME = 'crc-pro-pwa-v6';
+/* MA PRO Service Worker - Network-first with instant in-app update support */
+const APP_VERSION = 'v7';
+const CACHE_NAME = `crc-pro-pwa-${APP_VERSION}`;
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -23,16 +24,44 @@ const CORE_ASSETS = [
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS)).catch(() => {})
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        CORE_ASSETS.map((asset) =>
+          fetch(new Request(asset, { cache: 'no-store' }))
+            .then((res) => (res && res.ok ? cache.put(asset, res.clone()) : null))
+            .catch(() => null)
+        )
+      )
+    )
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    ).then(() => self.clients.claim())
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
   );
+});
+
+self.addEventListener('message', (event) => {
+  const data = event.data;
+  if (!data) return;
+  if (data === 'SKIP_WAITING' || data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+    return;
+  }
+  if (data.type === 'GET_VERSION') {
+    event.source?.postMessage({ type: 'SW_VERSION', version: APP_VERSION, cacheName: CACHE_NAME });
+    return;
+  }
+  if (data.type === 'CLEAR_ALL_CACHES') {
+    event.waitUntil(
+      caches.keys()
+        .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+        .then(() => event.source?.postMessage({ type: 'CACHES_CLEARED', version: APP_VERSION }))
+    );
+  }
 });
 
 self.addEventListener('fetch', (event) => {
@@ -40,9 +69,18 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first with cache fallback for offline support
+  // Always bypass HTTP cache for sw.js itself so updates are detected immediately
+  if (url.pathname.endsWith('/sw.js') || url.pathname === '/sw.js') {
+    event.respondWith(fetch(new Request(event.request.url, { cache: 'no-store' })));
+    return;
+  }
+
+  // Network-first (no-store for code/html) with cache fallback for offline support
+  const isCode = /\.(html|js|css|json)$/.test(url.pathname) || url.pathname.endsWith('/');
+  const netReq = isCode ? new Request(event.request.url, { cache: 'no-store' }) : event.request;
+
   event.respondWith(
-    fetch(event.request)
+    fetch(netReq)
       .then((res) => {
         if (res && res.ok) {
           const clone = res.clone();

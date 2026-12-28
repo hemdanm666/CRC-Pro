@@ -348,15 +348,129 @@
       });
     }
 
+    // PWA In-App Update Button (updates version cleanly without reinstalling or losing localStorage data!)
+    const APP_VERSION = 'v7';
+    window.MA_PRO_VERSION = APP_VERSION;
+    let swReg = null;
+    let updateToastShown = false;
+
+    const extractSwVersion = (code) => {
+      const m = /const\s+APP_VERSION\s*=\s*['"]([^'"]+)['"]/.exec(code || '');
+      if (m) return m[1];
+      const m2 = /crc-pro-pwa-(v\d+)/.exec(code || '');
+      return m2 ? m2[1] : null;
+    };
+
+    const setUpdateBtnState = (mode, remoteVer) => {
+      const btn = document.getElementById('btn-update-app');
+      if (!btn) return;
+      const lbl = btn.querySelector('.upd-label');
+      btn.classList.remove('is-updating', 'has-update');
+      btn.disabled = false;
+      if (mode === 'checking') {
+        btn.classList.add('is-updating');
+        btn.disabled = true;
+        if (lbl) lbl.textContent = 'جاري التحديث...';
+      } else if (mode === 'available') {
+        btn.classList.add('has-update');
+        if (lbl) lbl.textContent = `تحديث (${remoteVer})`;
+        btn.title = `يتوفر إصدار جديد (${remoteVer}) — اضغط للتحديث فورًا بدون حذف التطبيق أو البيانات`;
+      } else {
+        if (lbl) lbl.textContent = 'تحديث';
+        btn.title = `تحديث التطبيق لآخر نسخة (الحالي: ${APP_VERSION}) بدون حذف التطبيق أو البيانات`;
+      }
+    };
+
+    const checkRemoteVersion = async (silent = true) => {
+      if (!location.protocol.startsWith('http')) return null;
+      try {
+        const res = await fetch(`./sw.js?t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) return null;
+        const code = await res.text();
+        const remoteVer = extractSwVersion(code);
+        if (remoteVer && remoteVer !== APP_VERSION) {
+          setUpdateBtnState('available', remoteVer);
+          if (silent && !updateToastShown) {
+            updateToastShown = true;
+            toast(`يتوفر تحديث جديد (${remoteVer}) — اضغط زر «تحديث» بالأعلى للتثبيت الفوري`, 'info');
+          }
+          return remoteVer;
+        }
+        return APP_VERSION;
+      } catch (_) {
+        return null;
+      }
+    };
+
+    const updateAppNow = async () => {
+      setUpdateBtnState('checking');
+      try {
+        if (!location.protocol.startsWith('http')) {
+          setUpdateBtnState('idle');
+          return toast('التحديث المباشر يعمل عند فتح التطبيق من رابط GitHub أو خادم ويب.', 'info');
+        }
+        const remoteVer = await checkRemoteVersion(false);
+        if ('serviceWorker' in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map(r => r.update().catch(() => null)));
+          regs.forEach(r => {
+            if (r.waiting) r.waiting.postMessage({ type: 'SKIP_WAITING' });
+          });
+          if (navigator.serviceWorker.controller) {
+            navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_ALL_CACHES' });
+          }
+        }
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map(k => caches.delete(k)));
+        }
+        // NOTE: localStorage is NEVER touched — all accounting data remains 100% safe!
+        const msg = remoteVer && remoteVer !== APP_VERSION
+          ? `جاري تحميل الإصدار الجديد (${remoteVer})...`
+          : `جاري تحديث التطبيق وجلب أحدث ملفات (${APP_VERSION})...`;
+        toast(msg, 'success');
+        setTimeout(() => {
+          const u = new URL(location.href);
+          u.searchParams.set('ma_refresh', String(Date.now()));
+          location.replace(u.toString());
+        }, 550);
+      } catch (err) {
+        setUpdateBtnState('idle');
+        toast('تعذر الاتصال بالإنترنت للتحقق من التحديث — تأكد من الشبكة وحاول مرة أخرى.', 'error');
+      }
+    };
+
+    window.maProCheckAndUpdate = updateAppNow;
+    window.maProCheckRemoteVersion = checkRemoteVersion;
+
+    const updBtn = document.getElementById('btn-update-app');
+    if (updBtn) updBtn.addEventListener('click', () => updateAppNow());
+
     document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); rpMenu.classList.remove('open'); } });
+
+    // Background update checks when returning to the app
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') checkRemoteVersion(true);
+    });
   }
 
   function init() {
+    // Clean temporary cache-busting query param right after an in-app update reload
+    if (location.search.includes('ma_refresh=')) {
+      const cleanUrl = new URL(location.href);
+      cleanUrl.searchParams.delete('ma_refresh');
+      history.replaceState(null, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+      setTimeout(() => toast(`تم تحديث تطبيق MA PRO بنجاح — الإصدار الحالي (${window.MA_PRO_VERSION || 'v7'})`, 'success'), 300);
+    }
+
     appState = window.CrcState.load();
     bindGlobal();
     render();
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
+        reg.update().catch(() => {});
+      }).catch(() => {});
+      if (window.maProCheckRemoteVersion) setTimeout(() => window.maProCheckRemoteVersion(true), 1200);
     }
   }
 

@@ -293,6 +293,27 @@ a { color: var(--teal); text-decoration: none; }
   border: 1px solid rgba(255,255,255,0.18);
 }
 .btn-install-app:hover { filter: brightness(1.08); }
+.btn-update-app {
+  background: #fff;
+  color: var(--navy);
+  border: 1px solid var(--border-strong);
+  position: relative;
+}
+.btn-update-app:hover { border-color: var(--teal); color: var(--teal-dark); background: #F0FAF9; }
+.btn-update-app.is-updating .upd-icon { animation: maSpin 0.8s linear infinite; }
+.btn-update-app.has-update {
+  background: linear-gradient(135deg, #B26A0E 0%, #C59B43 100%);
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 0 0 0 rgba(197,155,67,0.55);
+  animation: maPulse 1.8s ease-out infinite;
+}
+@keyframes maSpin { to { transform: rotate(360deg); } }
+@keyframes maPulse {
+  0% { box-shadow: 0 0 0 0 rgba(197,155,67,0.55); }
+  70% { box-shadow: 0 0 0 8px rgba(197,155,67,0); }
+  100% { box-shadow: 0 0 0 0 rgba(197,155,67,0); }
+}
 .sf-group { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .sf-label { font-size: 0.72rem; font-weight: 700; color: var(--text-secondary); }
 .sf-active-rep-banner {
