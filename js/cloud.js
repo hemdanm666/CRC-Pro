@@ -73,7 +73,9 @@ function handleFirestoreError(error, operationType, path) {
     }
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
-  return errInfo;
+  const out = new Error(errInfo.error);
+  out.firestoreInfo = errInfo;
+  return out;
 }
 
 function isBootstrappedUser(u) {

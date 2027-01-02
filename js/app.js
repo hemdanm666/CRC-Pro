@@ -227,6 +227,7 @@
       case 'sales-audit': SUI.renderSalesAudit(container, ctx); break;
       case 'suppliers': OUI.renderSuppliers(container, ctx); break;
       case 'custody': OUI.renderCustody(container, ctx); break;
+      case 'team': OUI.renderTeam(container, ctx); break;
       case 'settings': OUI.renderSettings(container, ctx); break;
       default: SUI.renderSalesDash(container, ctx);
     }
@@ -353,7 +354,7 @@
     }
 
     // PWA In-App Update Button (updates version cleanly without reinstalling or losing localStorage data!)
-    const APP_VERSION = 'v9';
+    const APP_VERSION = 'v10';
     window.MA_PRO_VERSION = APP_VERSION;
     let updateToastShown = false;
 
@@ -777,7 +778,7 @@
       const cleanUrl = new URL(location.href);
       cleanUrl.searchParams.delete('ma_refresh');
       history.replaceState(null, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
-      setTimeout(() => toast(`تم تحديث تطبيق MA PRO بنجاح — الإصدار الحالي (${window.MA_PRO_VERSION || 'v9'})`, 'success'), 300);
+      setTimeout(() => toast(`تم تحديث تطبيق MA PRO بنجاح — الإصدار الحالي (${window.MA_PRO_VERSION || 'v10'})`, 'success'), 300);
     }
 
     appState = window.CrcState.load();
