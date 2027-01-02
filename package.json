@@ -1,0 +1,12 @@
+{
+  "name": "ma-pro-cloud",
+  "version": "8.0.0",
+  "private": true,
+  "description": "MA PRO Cloud - Arabic Accounting & Sales Analytics Suite with Firebase Auth & Firestore",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -23,7 +23,8 @@
     'sales-audit': { title: 'مدقق دقة وجودة البيانات', sub: 'كشف الأرقام المكررة وفروق المدفوع/المتبقي والأسماء المتشابهة' },
     suppliers: { title: 'الموردون وتقاريرهم', sub: 'أرصدة الموردين، استيراد ملفات CSV، تعديل/حذف العمليات، وطباعة التقرير' },
     custody: { title: 'العهد النقدية والبنود', sub: 'إضافة وتعديل وحذف كامل للحركات والبنود والتصنيفات وأمناء العهد' },
-    settings: { title: 'الإعدادات والنسخ الاحتياطي', sub: 'بيانات الشركة، تنسيق تزيين الطباعة، واستيراد نسخ CRC الأصلية' }
+    team: { title: 'الأعضاء والصلاحيات', sub: 'تفعيل الأعضاء الجدد وتعيين صلاحية الأدمن بشكل سحابي آمن' },
+    settings: { title: 'الإعدادات والنسخ الاحتياطي', sub: 'بيانات الشركة، المزامنة السحابية، تنسيق تزيين الطباعة، واستيراد نسخ CRC' }
   };
 
   let appState = null;
@@ -81,7 +82,10 @@
   const ctx = {
     getState: () => appState,
     setState: (s) => { appState = s; },
-    save: () => { if (!window.CrcState.save(appState)) toast('تعذر الحفظ المحلي — يُنصح بتحميل نسخة احتياطية JSON', 'error'); },
+    save: () => {
+      if (!window.CrcState.save(appState)) toast('تعذر الحفظ المحلي — يُنصح بتحميل نسخة احتياطية JSON', 'error');
+      if (window.MaCloud && window.MaCloud.isActive()) window.MaCloud.scheduleSync(appState);
+    },
     ui,
     toast,
     openModal,
@@ -349,9 +353,8 @@
     }
 
     // PWA In-App Update Button (updates version cleanly without reinstalling or losing localStorage data!)
-    const APP_VERSION = 'v7';
+    const APP_VERSION = 'v8';
     window.MA_PRO_VERSION = APP_VERSION;
-    let swReg = null;
     let updateToastShown = false;
 
     const extractSwVersion = (code) => {
@@ -424,7 +427,6 @@
           const keys = await caches.keys();
           await Promise.all(keys.map(k => caches.delete(k)));
         }
-        // NOTE: localStorage is NEVER touched — all accounting data remains 100% safe!
         const msg = remoteVer && remoteVer !== APP_VERSION
           ? `جاري تحميل الإصدار الجديد (${remoteVer})...`
           : `جاري تحديث التطبيق وجلب أحدث ملفات (${APP_VERSION})...`;
@@ -446,26 +448,333 @@
     const updBtn = document.getElementById('btn-update-app');
     if (updBtn) updBtn.addEventListener('click', () => updateAppNow());
 
+    // Topbar sign out button
+    const topSignOut = document.getElementById('topbar-signout-btn');
+    if (topSignOut) topSignOut.addEventListener('click', async () => {
+      if (window.MaCloud) await window.MaCloud.signOut();
+    });
+
+    // Auth Screen Bindings
+    let authMode = 'login';
+    const showAuthAlert = (type, msg) => {
+      const errEl = document.getElementById('auth-error');
+      const okEl = document.getElementById('auth-success');
+      if (!errEl || !okEl) return;
+      errEl.classList.add('hidden');
+      okEl.classList.add('hidden');
+      if (!msg) return;
+      const target = type === 'error' ? errEl : okEl;
+      target.textContent = msg;
+      target.classList.remove('hidden');
+    };
+
+    const setAuthMode = (mode) => {
+      authMode = mode;
+      document.querySelectorAll('[data-auth-mode]').forEach(b => b.classList.toggle('active', b.dataset.authMode === mode));
+      const nameWrap = document.getElementById('auth-name-wrap');
+      const forgotWrap = document.getElementById('auth-forgot-wrap');
+      const submitBtn = document.getElementById('auth-submit-btn');
+      const pwInput = document.getElementById('auth-password');
+      if (nameWrap) nameWrap.classList.toggle('hidden', mode !== 'signup');
+      if (forgotWrap) forgotWrap.classList.toggle('hidden', mode !== 'login');
+      if (submitBtn) submitBtn.textContent = mode === 'signup' ? 'إنشاء حساب جديد' : 'دخول إلى البرنامج';
+      if (pwInput) pwInput.autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
+      showAuthAlert('', '');
+    };
+    document.querySelectorAll('[data-auth-mode]').forEach(b => b.addEventListener('click', () => setAuthMode(b.dataset.authMode)));
+
+    const authForm = document.getElementById('auth-form');
+    if (authForm) authForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!window.MaCloud) return showAuthAlert('error', 'جاري تحميل النظام السحابي — لحظة وحاول مرة أخرى.');
+      const email = document.getElementById('auth-email').value.trim();
+      const pw = document.getElementById('auth-password').value;
+      const name = document.getElementById('auth-name').value.trim();
+      const submitBtn = document.getElementById('auth-submit-btn');
+      showAuthAlert('', '');
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'جاري المعالجة...';
+      try {
+        if (authMode === 'signup') {
+          if (!name) throw new Error('يرجى كتابة الاسم الكامل.');
+          await window.MaCloud.signUpWithEmail(name, email, pw);
+          showAuthAlert('success', 'تم إنشاء الحساب بنجاح! جاري تجهيز الجلسة...');
+        } else {
+          await window.MaCloud.signInWithEmail(email, pw);
+        }
+      } catch (err) {
+        showAuthAlert('error', err?.message || 'حدث خطأ أثناء تسجيل الدخول.');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = authMode === 'signup' ? 'إنشاء حساب جديد' : 'دخول إلى البرنامج';
+      }
+    });
+
+    const forgotBtn = document.getElementById('auth-forgot-btn');
+    if (forgotBtn) forgotBtn.addEventListener('click', async () => {
+      const email = document.getElementById('auth-email').value.trim();
+      if (!email) return showAuthAlert('error', 'اكتب بريدك الإلكتروني أولاً ثم اضغط «نسيت كلمة المرور؟».');
+      try {
+        await window.MaCloud.resetPassword(email);
+        showAuthAlert('success', 'تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك الإلكتروني.');
+      } catch (err) {
+        showAuthAlert('error', err?.message || 'تعذر إرسال رابط الاستعادة.');
+      }
+    });
+
+    const googleBtn = document.getElementById('auth-google-btn');
+    if (googleBtn) googleBtn.addEventListener('click', async () => {
+      if (!window.MaCloud) return showAuthAlert('error', 'جاري تحميل النظام السحابي — لحظة وحاول مرة أخرى.');
+      showAuthAlert('', '');
+      googleBtn.disabled = true;
+      const openBox = document.getElementById('auth-open-browser');
+      const extLink = document.getElementById('auth-external-link');
+      if (extLink) extLink.href = window.location.href;
+      try {
+        await window.MaCloud.signInWithGoogle();
+      } catch (err) {
+        showAuthAlert('error', err?.message || 'تعذر تسجيل الدخول بحساب Google.');
+        if (err?.needsExternalBrowser && openBox) openBox.classList.remove('hidden');
+      } finally {
+        googleBtn.disabled = false;
+      }
+    });
+
+    // Show external browser link proactively inside embedded webviews
+    if (window.self !== window.top) {
+      const openBox = document.getElementById('auth-open-browser');
+      const extLink = document.getElementById('auth-external-link');
+      if (extLink) extLink.href = window.location.href;
+      if (openBox) openBox.classList.remove('hidden');
+    }
+
+    const pendRef = document.getElementById('pending-refresh-btn');
+    if (pendRef) pendRef.addEventListener('click', async () => {
+      if (!window.MaCloud) return;
+      pendRef.disabled = true;
+      try {
+        const s = await window.MaCloud.refreshProfile();
+        if (s.active) toast('تم تفعيل حسابك بنجاح — أهلاً بك!', 'success');
+        else toast('لا يزال حسابك بانتظار موافقة الأدمن.', 'info');
+      } finally { pendRef.disabled = false; }
+    });
+
+    const pendOut = document.getElementById('pending-signout-btn');
+    if (pendOut) pendOut.addEventListener('click', async () => {
+      if (window.MaCloud) await window.MaCloud.signOut();
+    });
+
+    const pendResend = document.getElementById('pending-resend-btn');
+    if (pendResend) pendResend.addEventListener('click', async () => {
+      if (!window.MaCloud) return;
+      pendResend.disabled = true;
+      try {
+        await window.MaCloud.resendVerificationEmail();
+        toast('تم إرسال رابط تأكيد البريد الإلكتروني بنجاح', 'success');
+      } catch (err) {
+        toast(err?.message || 'تعذر إرسال الرابط الآن', 'error');
+      } finally { pendResend.disabled = false; }
+    });
+
     document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); rpMenu.classList.remove('open'); } });
 
-    // Background update checks when returning to the app
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') checkRemoteVersion(true);
     });
   }
 
+  let migrationOffered = false;
+
+  function applyCloudBucket(bucket, meta) {
+    if (meta && meta.isEmpty) {
+      // Cloud workspace is completely empty — offer 1-click migration of existing local data!
+      if (meta.isFirstLoad && !migrationOffered) {
+        migrationOffered = true;
+        const hasLocal = (appState.sales?.invoices?.length || 0) + (appState.sales?.quotations?.length || 0) + (appState.suppliers?.operations?.length || 0) + (appState.custody?.transactions?.length || 0) > 0;
+        if (hasLocal) {
+          openModal({
+            title: 'مرحبًا بك في MA PRO السحابي',
+            size: 'modal-sm',
+            bodyHtml: `
+              <p class="fs-sm mb-12">قاعدة البيانات السحابية جديدة وفارغة حاليًا، ولديك بيانات محفوظة محليًا على هذا الجهاز.</p>
+              <div class="alert alert-info">
+                <strong>الفواتير:</strong> ${appState.sales.invoices.length} ·
+                <strong>العروض:</strong> ${appState.sales.quotations.length} ·
+                <strong>الموردون:</strong> ${appState.suppliers.operations.length} ·
+                <strong>العهد:</strong> ${appState.custody.transactions.length}
+              </div>
+              <p class="fs-xs text-muted">هل تريد رفع هذه البيانات إلى السحابة الآن لتتم مزامنتها تلقائيًا على جميع أجهزتك؟</p>
+            `,
+            footerHtml: `
+              <button type="button" class="btn btn-secondary" data-close-modal>لاحقًا</button>
+              <button type="button" class="btn btn-primary" id="btn-migrate-now">☁ رفع البيانات للسحابة الآن</button>
+            `,
+            onMount: (modal) => {
+              modal.querySelector('#btn-migrate-now').addEventListener('click', async (ev) => {
+                ev.target.disabled = true;
+                ev.target.textContent = 'جاري الرفع...';
+                try {
+                  const n = await window.MaCloud.uploadAllState(appState);
+                  closeModal();
+                  toast(`تم ترحيل ${n} سجل إلى السحابة بنجاح!`, 'success');
+                } catch (err) {
+                  toast('فشل الترحيل: ' + (err?.message || err), 'error');
+                  ev.target.disabled = false;
+                  ev.target.textContent = '☁ رفع البيانات للسحابة الآن';
+                }
+              });
+            }
+          });
+        }
+      }
+      return;
+    }
+
+    const base = window.CrcState.createDefaultState();
+    const sDoc = bucket.settings;
+    const cmDoc = bucket.custodyMeta;
+    const next = {
+      meta: { ...base.meta, updatedAt: Date.now() },
+      company: sDoc?.company ? { ...base.company, ...sDoc.company } : { ...appState.company },
+      sales: {
+        inactiveDays: Number(sDoc?.inactiveDays) || 60,
+        invoices: Array.isArray(bucket.invoices) ? bucket.invoices : [],
+        quotations: Array.isArray(bucket.quotations) ? bucket.quotations : [],
+        repAliases: (sDoc?.repAliases && typeof sDoc.repAliases === 'object') ? { ...sDoc.repAliases } : {},
+        clientAliases: (sDoc?.clientAliases && typeof sDoc.clientAliases === 'object') ? { ...sDoc.clientAliases } : {},
+        mergeHistory: Array.isArray(sDoc?.mergeHistory) ? sDoc.mergeHistory : []
+      },
+      suppliers: {
+        operations: Array.isArray(bucket.suppliersOps) ? bucket.suppliersOps : []
+      },
+      custody: {
+        settings: cmDoc?.settings ? { ...base.custody.settings, ...cmDoc.settings } : base.custody.settings,
+        categories: cmDoc?.categories ? cmDoc.categories : base.custody.categories,
+        custodians: (Array.isArray(cmDoc?.custodians) && cmDoc.custodians.length) ? cmDoc.custodians : base.custody.custodians,
+        activeCustodianId: cmDoc?.activeCustodianId || (cmDoc?.custodians?.[0]?.id) || 'cust_default',
+        transactions: Array.isArray(bucket.custodyTx) ? bucket.custodyTx : []
+      }
+    };
+
+    appState = window.CrcState.normalizeState(next);
+    window.CrcState.save(appState); // update fast offline mirror
+    render();
+  }
+
+  function updateAuthUI(summary) {
+    const authScreen = document.getElementById('auth-screen');
+    const loadBox = document.getElementById('auth-loading-box');
+    const formBox = document.getElementById('auth-form-box');
+    const pendBox = document.getElementById('auth-pending-box');
+    const navTeam = document.getElementById('nav-team');
+    const userChip = document.getElementById('topbar-user-chip');
+
+    if (loadBox) loadBox.classList.add('hidden');
+
+    if (!summary || !summary.signedIn) {
+      if (authScreen) authScreen.classList.remove('hidden');
+      if (formBox) formBox.classList.remove('hidden');
+      if (pendBox) pendBox.classList.add('hidden');
+      if (userChip) userChip.classList.add('hidden');
+      if (navTeam) navTeam.classList.add('hidden');
+      return;
+    }
+
+    if (!summary.active) {
+      if (authScreen) authScreen.classList.remove('hidden');
+      if (formBox) formBox.classList.add('hidden');
+      if (pendBox) pendBox.classList.remove('hidden');
+      const pe = document.getElementById('pending-email-pill');
+      if (pe) pe.textContent = summary.email || summary.displayName;
+      const pv = document.getElementById('pending-verify-note');
+      if (pv) pv.classList.toggle('hidden', Boolean(summary.emailVerified));
+      if (userChip) userChip.classList.add('hidden');
+      if (navTeam) navTeam.classList.add('hidden');
+      return;
+    }
+
+    // Active approved user — enter the app!
+    if (authScreen) authScreen.classList.add('hidden');
+    if (userChip) {
+      userChip.classList.remove('hidden');
+      const av = document.getElementById('topbar-user-avatar');
+      const nm = document.getElementById('topbar-user-name');
+      const rl = document.getElementById('topbar-user-role');
+      if (av) av.src = (summary.photoURL && /^https?:\/\//i.test(summary.photoURL)) ? summary.photoURL : 'icons/icon-192.png';
+      if (nm) nm.textContent = summary.displayName || summary.email.split('@')[0];
+      if (rl) {
+        rl.textContent = summary.role === 'admin' ? 'أدمن' : 'عضو';
+        rl.className = `badge ${summary.role === 'admin' ? 'badge-teal' : 'badge-muted'} btn-hide-xs`;
+      }
+    }
+    if (navTeam) navTeam.classList.toggle('hidden', summary.role !== 'admin');
+    if (ui.view === 'team' && summary.role !== 'admin') ui.view = 'sales-dash';
+    render();
+  }
+
+  function updateSyncPill(status, detail) {
+    const pill = document.getElementById('cloud-sync-pill');
+    if (!pill) return;
+    pill.className = `cloud-sync-pill ${status}`;
+    pill.textContent = status === 'saved' ? '● محفوظ سحابيًا'
+      : status === 'saving' ? '↻ جاري الحفظ...'
+      : status === 'syncing' ? '↻ اتصال سحابي...'
+      : status === 'error' ? '⚠ خطأ مزامنة'
+      : '● سحابي';
+    if (detail) pill.title = detail;
+  }
+
+  function bootCloud(retries = 0) {
+    if (window.MaCloud) {
+      window.MaCloud.init({
+        onAuthState: updateAuthUI,
+        onAuthError: (msg) => {
+          const errEl = document.getElementById('auth-error');
+          if (errEl) { errEl.textContent = msg; errEl.classList.remove('hidden'); }
+        },
+        onConfigError: () => {
+          const loadBox = document.getElementById('auth-loading-box');
+          const formBox = document.getElementById('auth-form-box');
+          if (loadBox) loadBox.classList.add('hidden');
+          if (formBox) formBox.classList.remove('hidden');
+          const errEl = document.getElementById('auth-error');
+          if (errEl) { errEl.textContent = 'تعذر تحميل إعدادات السحابة (firebase-applet-config.json).'; errEl.classList.remove('hidden'); }
+        },
+        onSyncStatus: updateSyncPill,
+        onRemoteData: applyCloudBucket,
+        onPendingMembersCount: (cnt) => {
+          const b = document.getElementById('badge-team-pending');
+          if (!b) return;
+          b.textContent = cnt;
+          b.classList.toggle('hidden', cnt === 0);
+        }
+      });
+      return;
+    }
+    if (retries < 50) {
+      setTimeout(() => bootCloud(retries + 1), 100);
+    } else {
+      const loadBox = document.getElementById('auth-loading-box');
+      const formBox = document.getElementById('auth-form-box');
+      if (loadBox) loadBox.classList.add('hidden');
+      if (formBox) formBox.classList.remove('hidden');
+      const errEl = document.getElementById('auth-error');
+      if (errEl) { errEl.textContent = 'تعذر تحميل مكتبة Firebase — تأكد من اتصال الإنترنت.'; errEl.classList.remove('hidden'); }
+    }
+  }
+
   function init() {
-    // Clean temporary cache-busting query param right after an in-app update reload
     if (location.search.includes('ma_refresh=')) {
       const cleanUrl = new URL(location.href);
       cleanUrl.searchParams.delete('ma_refresh');
       history.replaceState(null, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
-      setTimeout(() => toast(`تم تحديث تطبيق MA PRO بنجاح — الإصدار الحالي (${window.MA_PRO_VERSION || 'v7'})`, 'success'), 300);
+      setTimeout(() => toast(`تم تحديث تطبيق MA PRO بنجاح — الإصدار الحالي (${window.MA_PRO_VERSION || 'v8'})`, 'success'), 300);
     }
 
     appState = window.CrcState.load();
     bindGlobal();
     render();
+    bootCloud();
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
         reg.update().catch(() => {});

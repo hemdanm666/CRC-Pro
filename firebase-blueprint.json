@@ -1,0 +1,144 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile & Role",
+      "description": "PII-free member directory document controlling role (admin/member) and activation status.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID", "maxLength": 128 },
+        "displayName": { "type": "string", "description": "Display name", "maxLength": 100 },
+        "photoURL": { "type": "string", "description": "Avatar URL", "maxLength": 2048 },
+        "role": { "type": "string", "description": "admin or member", "maxLength": 20 },
+        "active": { "type": "boolean", "description": "Whether admin approved workspace access" },
+        "isOwnerAdmin": { "type": "boolean", "description": "True only for bootstrapped owner admin" },
+        "createdAt": { "type": "string", "description": "ISO timestamp", "maxLength": 64 },
+        "updatedAt": { "type": "string", "description": "ISO timestamp", "maxLength": 64 }
+      },
+      "required": ["uid", "displayName", "role", "active", "isOwnerAdmin", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "User Private Contact Info",
+      "description": "Verified email address visible only to owner and admins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 320 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "CompanySettings": {
+      "title": "Company Settings & Aliases",
+      "description": "Workspace company profile, print style, inactive days, rep/client aliases and merge history (Admin write).",
+      "type": "object",
+      "properties": {
+        "company": { "type": "object", "description": "Company info map" },
+        "inactiveDays": { "type": "number", "description": "Client inactivity threshold in days" },
+        "repAliases": { "type": "object", "description": "Persistent rep alias map" },
+        "clientAliases": { "type": "object", "description": "Persistent client alias map" },
+        "mergeHistory": { "type": "array", "description": "Recent merge undo records" },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["company", "inactiveDays", "repAliases", "clientAliases", "mergeHistory", "updatedAt", "updatedByUid"]
+    },
+    "Invoice": {
+      "title": "Sales Invoice",
+      "description": "Single sales invoice or credit return.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "invoiceNo": { "type": "string", "maxLength": 100 },
+        "date": { "type": "string", "maxLength": 32 },
+        "client": { "type": "string", "maxLength": 240 },
+        "rep": { "type": "string", "maxLength": 160 },
+        "total": { "type": "number" },
+        "paid": { "type": "number" },
+        "remaining": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "payments": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "invoiceNo", "date", "client", "rep", "total", "paid", "remaining", "notes", "payments", "updatedAt", "updatedByUid"]
+    },
+    "Quotation": {
+      "title": "Sales Quotation",
+      "description": "Single sales quotation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "quoteNo": { "type": "string", "maxLength": 100 },
+        "date": { "type": "string", "maxLength": 32 },
+        "client": { "type": "string", "maxLength": 240 },
+        "rep": { "type": "string", "maxLength": 160 },
+        "total": { "type": "number" },
+        "statusRaw": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "quoteNo", "date", "client", "rep", "total", "statusRaw", "notes", "updatedAt", "updatedByUid"]
+    },
+    "SupplierOp": {
+      "title": "Supplier Operation",
+      "description": "Single supplier invoice/purchase (debit) or payment (paid).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 32 },
+        "supplier": { "type": "string", "maxLength": 240 },
+        "ref": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "maxLength": 20 },
+        "amount": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "date", "supplier", "ref", "type", "amount", "notes", "updatedAt", "updatedByUid"]
+    },
+    "CustodyConfig": {
+      "title": "Custody Configuration",
+      "description": "Custodians list, categories, VAT settings, and active custodian ID.",
+      "type": "object",
+      "properties": {
+        "settings": { "type": "object" },
+        "categories": { "type": "object" },
+        "custodians": { "type": "array" },
+        "activeCustodianId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["settings", "categories", "custodians", "activeCustodianId", "updatedAt", "updatedByUid"]
+    },
+    "CustodyTx": {
+      "title": "Custody Transaction",
+      "description": "Single petty cash income or expense entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "custodianId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 32 },
+        "type": { "type": "string", "maxLength": 20 },
+        "category": { "type": "string", "maxLength": 160 },
+        "amount": { "type": "number" },
+        "party": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "custodianId", "date", "type", "category", "amount", "notes", "updatedAt", "updatedByUid"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": "UserProfile", "description": "Member directory and role control (PII-free)" },
+    "/users_private/{userId}": { "schema": "UserPrivate", "description": "Member private email (owner and admin only)" },
+    "/ma_settings/{docId}": { "schema": "CompanySettings", "description": "Workspace settings and rep aliases (docId: company)" },
+    "/ma_invoices/{invoiceId}": { "schema": "Invoice", "description": "Sales invoices" },
+    "/ma_quotations/{quoteId}": { "schema": "Quotation", "description": "Sales quotations" },
+    "/ma_suppliers_ops/{opId}": { "schema": "SupplierOp", "description": "Supplier operations" },
+    "/ma_custody_meta/{docId}": { "schema": "CustodyConfig", "description": "Custodians and categories (docId: config)" },
+    "/ma_custody_tx/{txId}": { "schema": "CustodyTx", "description": "Custody income and expense movements" }
+  }
+}

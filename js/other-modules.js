@@ -1100,6 +1100,18 @@
               </div>
               <button type="button" class="btn btn-primary btn-sm" id="st-update-app">↻ تحديث التطبيق الآن</button>
             </div>
+            <div style="padding:10px;background:#F0FAF9;border-radius:8px;border:1px solid #BEE5DF;margin-bottom:12px;">
+              <div class="flex-between flex-wrap gap-8">
+                <div>
+                  <div class="fw-700 text-navy fs-xs">حسابك السحابي المتصل:</div>
+                  <div class="fs-xs" dir="ltr" style="text-align:right;font-weight:700;color:var(--teal-dark);">${U().esc(global.MaCloud?.getAuthSummary?.().email || 'غير متصل')}</div>
+                </div>
+                <div class="flex gap-6 flex-wrap">
+                  <button type="button" class="btn btn-teal btn-xs" id="st-cloud-upload">☁ رفع بياناتي الحالية للسحابة</button>
+                  <button type="button" class="btn btn-secondary btn-xs" id="st-signout-btn">تسجيل الخروج</button>
+                </div>
+              </div>
+            </div>
             <p class="mb-12 text-secondary">متوافق 100% مع نسخ <strong>JSON</strong> من نظام <strong>CRC الأصلي</strong>.</p>
             <div class="flex flex-wrap gap-8 mb-16">
               <button type="button" class="btn btn-primary btn-sm" id="st-exp-json">تحميل نسخة احتياطية JSON</button>
@@ -1246,7 +1258,163 @@
       ctx.ui.supSelectedKeys = [];
       ctx.save(); ctx.toast('تم مسح بيانات الموردين بنجاح', 'success'); ctx.render();
     });
+
+    const cloudUpBtn = container.querySelector('#st-cloud-upload');
+    if (cloudUpBtn) cloudUpBtn.addEventListener('click', async () => {
+      if (!global.MaCloud) return ctx.toast('الوحدة السحابية غير متوفرة.', 'error');
+      cloudUpBtn.disabled = true;
+      cloudUpBtn.textContent = 'جاري الرفع إلى السحابة...';
+      try {
+        const n = await global.MaCloud.uploadAllState(state);
+        ctx.toast(`تم رفع ومزامنة ${n} سجل سحابيًا بنجاح!`, 'success');
+      } catch (err) {
+        ctx.toast('فشل الرفع السحابي: ' + (err?.message || err), 'error');
+      } finally {
+        cloudUpBtn.disabled = false;
+        cloudUpBtn.textContent = '☁ رفع بياناتي الحالية للسحابة';
+      }
+    });
+
+    const stSignOutBtn = container.querySelector('#st-signout-btn');
+    if (stSignOutBtn) stSignOutBtn.addEventListener('click', async () => {
+      if (global.MaCloud) await global.MaCloud.signOut();
+    });
   }
 
-  global.CrcOtherUI = { renderOverview, renderSuppliers, renderCustody, renderSettings, computeSuppliers, computeCustodySummary, hashPin };
+  // ---------- 5. TEAM & ADMIN ROLE MANAGEMENT (Admin Only) ----------
+  function renderTeam(container, ctx) {
+    const cloud = global.MaCloud;
+    const me = cloud ? cloud.getAuthSummary() : { isOwnerAdmin: false, role: 'member', uid: '' };
+    if (!cloud || me.role !== 'admin') {
+      container.innerHTML = `<div class="card"><div class="card-body empty-state" style="padding:48px 20px;">
+        <div style="font-size:2.2rem;margin-bottom:8px;">🔒</div>
+        <h3 class="text-navy">هذه الصفحة مخصصة للأدمن فقط</h3>
+        <p class="fs-sm text-muted">تواصل مع الأدمن إذا كنت بحاجة لصلاحيات إدارة الأعضاء.</p>
+      </div></div>`;
+      return;
+    }
+
+    container.innerHTML = `
+      <div class="card mb-12">
+        <div class="card-body flex-between flex-wrap gap-8">
+          <div>
+            <div class="fw-700 text-navy" style="font-size:1.05rem;">إدارة الأعضاء وتعيين صلاحيات الأدمن</div>
+            <div class="fs-xs text-muted">أي حساب جديد يدخل تلقائيًا بحالة «بانتظار الموافقة» حتى تفعّله أو تجعله أدمن لحماية بياناتك السحابية.</div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="team-refresh-btn">↻ تحديث القائمة</button>
+        </div>
+      </div>
+      <div id="team-kpis" class="kpi-grid"></div>
+      <div class="card">
+        <div class="card-body p-0">
+          <div class="table-wrap" id="team-table-wrap">
+            <div class="empty-state">جاري تحميل قائمة الأعضاء من السحابة...</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const loadAndDraw = async () => {
+      const kpiEl = container.querySelector('#team-kpis');
+      const wrap = container.querySelector('#team-table-wrap');
+      if (!kpiEl || !wrap) return;
+      try {
+        const members = await cloud.listMembers();
+        const pendingCnt = members.filter(m => !m.active).length;
+        const adminCnt = members.filter(m => m.active && m.role === 'admin').length;
+        const activeMemCnt = members.filter(m => m.active && m.role !== 'admin').length;
+
+        kpiEl.innerHTML = `
+          <div class="kpi-card accent-navy"><div class="kpi-label">إجمالي الحسابات</div><div class="kpi-value">${members.length}</div></div>
+          <div class="kpi-card accent-teal"><div class="kpi-label">الأدمن المفعّلون</div><div class="kpi-value text-teal">${adminCnt}</div></div>
+          <div class="kpi-card accent-emerald"><div class="kpi-label">الأعضاء المفعّلون</div><div class="kpi-value text-success">${activeMemCnt}</div></div>
+          <div class="kpi-card accent-amber"><div class="kpi-label">بانتظار الموافقة</div><div class="kpi-value text-warning">${pendingCnt}</div></div>
+        `;
+
+        wrap.innerHTML = `
+          <table class="data-table">
+            <thead><tr><th>العضو</th><th>البريد الإلكتروني</th><th>الصلاحية</th><th>الحالة</th><th class="center">الإجراءات</th></tr></thead>
+            <tbody>
+              ${members.length === 0 ? '<tr><td colspan="5" class="empty-state">لا توجد حسابات مسجلة بعد.</td></tr>' :
+                members.map(m => {
+                  const isOwner = Boolean(m.isOwnerAdmin);
+                  const isSelf = m.uid === me.uid;
+                  const roleBadge = isOwner
+                    ? '<span class="badge badge-info">👑 مالك النظام (أدمن)</span>'
+                    : m.role === 'admin'
+                      ? '<span class="badge badge-teal">أدمن</span>'
+                      : '<span class="badge badge-muted">عضو</span>';
+                  const statusBadge = m.active
+                    ? '<span class="badge badge-success">مفعّل</span>'
+                    : '<span class="badge badge-warning">⏳ بانتظار التفعيل</span>';
+                  const safeAvatar = (m.photoURL && /^https?:\/\//i.test(m.photoURL)) ? m.photoURL : 'icons/icon-192.png';
+                  return `<tr>
+                    <td>
+                      <div style="display:flex;align-items:center;gap:10px;">
+                        <img src="${U().esc(safeAvatar)}" alt="" class="member-row-avatar" />
+                        <div>
+                          <div class="fw-700">${U().esc(m.displayName || 'مستخدم')} ${isSelf ? '<span class="fs-xs text-muted">(أنت)</span>' : ''}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td dir="ltr" style="text-align:right;font-size:0.82rem;">${m.email ? U().esc(m.email) : '<span class="fs-xs text-warning">بريد غير مؤكد بعد</span>'}</td>
+                    <td>${roleBadge}</td>
+                    <td>${statusBadge}</td>
+                    <td class="center">
+                      ${isOwner ? '<span class="fs-xs text-muted">محمي</span>' : `
+                        <div class="action-btns">
+                          <button type="button" class="btn ${m.active ? 'btn-secondary' : 'btn-success-soft'} btn-xs" data-toggle-active="${U().esc(m.uid)}" data-next-active="${m.active ? '0' : '1'}">${m.active ? 'إيقاف' : '✓ تفعيل'}</button>
+                          <button type="button" class="btn btn-primary btn-xs" data-toggle-role="${U().esc(m.uid)}" data-next-role="${m.role === 'admin' ? 'member' : 'admin'}">${m.role === 'admin' ? 'خفض إلى عضو' : 'ترقية لأدمن'}</button>
+                          ${!isSelf ? `<button type="button" class="btn btn-danger-soft btn-xs" data-del-member="${U().esc(m.uid)}" data-member-name="${U().esc(m.displayName || m.email || '')}">حذف</button>` : ''}
+                        </div>
+                      `}
+                    </td>
+                  </tr>`;
+                }).join('')}
+            </tbody>
+          </table>
+        `;
+
+        wrap.querySelectorAll('[data-toggle-active]').forEach(b => b.addEventListener('click', async () => {
+          const uid = b.dataset.toggleActive;
+          const next = b.dataset.nextActive === '1';
+          try {
+            await cloud.setMemberActive(uid, next);
+            ctx.toast(next ? 'تم تفعيل العضو بنجاح' : 'تم إيقاف العضو بنجاح', 'success');
+            loadAndDraw();
+          } catch (err) {
+            ctx.toast('تعذر تحديث الحالة: ' + (err?.message || err), 'error');
+          }
+        }));
+        wrap.querySelectorAll('[data-toggle-role]').forEach(b => b.addEventListener('click', async () => {
+          const uid = b.dataset.toggleRole;
+          const next = b.dataset.nextRole;
+          try {
+            await cloud.setMemberRole(uid, next);
+            ctx.toast(next === 'admin' ? 'تمت ترقية العضو إلى أدمن بنجاح' : 'تم خفض الصلاحية إلى عضو', 'success');
+            loadAndDraw();
+          } catch (err) {
+            ctx.toast('تعذر تغيير الصلاحية: ' + (err?.message || err), 'error');
+          }
+        }));
+        wrap.querySelectorAll('[data-del-member]').forEach(b => b.addEventListener('click', async () => {
+          if (!confirm(`هل تريد حذف العضو «${b.dataset.memberName}» نهائيًا؟`)) return;
+          try {
+            await cloud.deleteMember(b.dataset.delMember);
+            ctx.toast('تم حذف العضو بنجاح', 'success');
+            loadAndDraw();
+          } catch (err) {
+            ctx.toast('تعذر حذف العضو: ' + (err?.message || err), 'error');
+          }
+        }));
+      } catch (err) {
+        wrap.innerHTML = `<div class="empty-state text-danger">تعذر تحميل الأعضاء: ${U().esc(err?.message || err)}</div>`;
+      }
+    };
+
+    container.querySelector('#team-refresh-btn').addEventListener('click', loadAndDraw);
+    loadAndDraw();
+  }
+
+  global.CrcOtherUI = { renderOverview, renderSuppliers, renderCustody, renderSettings, renderTeam, computeSuppliers, computeCustodySummary, hashPin };
 })(window);

@@ -1,0 +1,371 @@
+rules_version = '2';
+
+// Assumed Data Model (MA PRO Cloud):
+// - /users/{userId} (PII-free): uid, displayName, photoURL?, role ('admin'|'member'), active (bool), isOwnerAdmin (bool), createdAt (ISO), updatedAt (ISO)
+// - /users_private/{userId}: uid, email (verified token email), createdAt (ISO), updatedAt (ISO)
+// - /ma_settings/company: company (bounded map), inactiveDays (1..3650), repAliases (map<=500), clientAliases (map<=1000), mergeHistory (list<=100), updatedAt (ISO), updatedByUid
+// - /ma_invoices/{invoiceId}: id, invoiceNo, date, client, rep, total, paid, remaining, notes, payments (list<=100), updatedAt (ISO), updatedByUid
+// - /ma_quotations/{quoteId}: id, quoteNo, date, client, rep, total, statusRaw, notes, updatedAt (ISO), updatedByUid
+// - /ma_suppliers_ops/{opId}: id, date, supplier, ref, type ('debit'|'paid'), amount (>=0), notes, updatedAt (ISO), updatedByUid
+// - /ma_custody_meta/config: settings ({vatEnabled, vatRate}), categories ({expense<=200, income<=200}), custodians (list<=50), activeCustodianId, updatedAt (ISO), updatedByUid
+// - /ma_custody_tx/{txId}: id, custodianId, date, type ('income'|'expense'), category, amount (>=0), party?, notes, updatedAt (ISO), updatedByUid
+//
+// Access Matrix:
+// - /users/{userId}: get: owner or admin; list: admin only; create: self (non-owner MUST be role=='member' && active==false && isOwnerAdmin==false; bootstrapped owner may set admin/active/isOwnerAdmin); update: self (displayName/photoURL/updatedAt only, or bootstrapped owner self-elevation) OR admin (role/active/updatedAt only on non-owner docs); delete: admin (cannot delete isOwnerAdmin)
+// - /users_private/{userId}: get: owner or admin; list: admin only; create/update: owner (email_verified==true && email matches token email); delete: admin only
+// - /ma_settings/company, /ma_custody_meta/config: get: active member (exact docId only); list: denied; create/update/delete: admin only
+// - /ma_invoices, /ma_quotations, /ma_suppliers_ops, /ma_custody_tx: get/list/create/update: active member (strict schema/size validation); delete: admin only
+// - All other paths: denied by default.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isAuthenticated()
+        && request.auth.token.get('email', '') == 'hemdanm111@gmail.com'
+        && request.auth.token.get('email_verified', false) == true;
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDocData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    // Multi-admin RBAC explicitly requested by the user ("تعيين ادمن من الاعضاء")
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isAuthenticated()
+            && userDocExists()
+            && userDocData().get('role', '') == 'admin'
+            && userDocData().get('active', false) == true);
+    }
+
+    function isActiveMember() {
+      return isBootstrappedAdmin()
+        || (isAuthenticated()
+            && userDocExists()
+            && userDocData().get('active', false) == true);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 3
+        && email.size() <= 320
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isValidOptionalHttpsUrl(val) {
+      return val is string
+        && val.size() <= 2048
+        && (val == '' || val.matches("^https://.*"));
+    }
+
+    function isValidStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidIsoTime(val) {
+      return val is string
+        && val.size() >= 20
+        && val.size() <= 40
+        && val.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z$");
+    }
+
+    function isValidDateStr(val) {
+      return val is string
+        && val.size() <= 16
+        && (val == '' || val.matches("^\\d{4}-\\d{2}-\\d{2}$"));
+    }
+
+    function isValidNum(val) {
+      return (val is int || val is float) && val > -1000000000 && val < 1000000000;
+    }
+
+    function isValidNonNegNum(val) {
+      return (val is int || val is float) && val >= 0 && val < 1000000000;
+    }
+
+    function isValidUserProfile(data) {
+      return hasRequiredFields(['uid', 'displayName', 'role', 'active', 'isOwnerAdmin', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['uid', 'displayName', 'photoURL', 'role', 'active', 'isOwnerAdmin', 'createdAt', 'updatedAt'])
+        && isValidStr(data.uid, 128) && data.uid.size() > 0
+        && isValidStr(data.displayName, 100)
+        && (!('photoURL' in data) || isValidOptionalHttpsUrl(data.photoURL))
+        && (data.role == 'admin' || data.role == 'member')
+        && data.active is bool
+        && data.isOwnerAdmin is bool
+        && isValidIsoTime(data.createdAt)
+        && isValidIsoTime(data.updatedAt);
+    }
+
+    function isValidUserPrivate(data) {
+      return hasRequiredFields(['uid', 'email', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['uid', 'email', 'createdAt', 'updatedAt'])
+        && isValidStr(data.uid, 128) && data.uid.size() > 0
+        && isValidEmail(data.email)
+        && isValidIsoTime(data.createdAt)
+        && isValidIsoTime(data.updatedAt);
+    }
+
+    function isValidCompanyMap(c) {
+      return c is map
+        && c.keys().hasOnly(['name', 'activity', 'vatNo', 'crNo', 'phone', 'email', 'address', 'currency', 'footerNote', 'logo', 'printStyle'])
+        && (!('name' in c) || isValidStr(c.name, 200))
+        && (!('activity' in c) || isValidStr(c.activity, 200))
+        && (!('vatNo' in c) || isValidStr(c.vatNo, 60))
+        && (!('crNo' in c) || isValidStr(c.crNo, 60))
+        && (!('phone' in c) || isValidStr(c.phone, 60))
+        && (!('email' in c) || isValidStr(c.email, 200))
+        && (!('address' in c) || isValidStr(c.address, 300))
+        && (!('currency' in c) || isValidStr(c.currency, 20))
+        && (!('footerNote' in c) || isValidStr(c.footerNote, 300))
+        && (!('logo' in c) || isValidStr(c.logo, 180000))
+        && (!('printStyle' in c) || isValidStr(c.printStyle, 30));
+    }
+
+    function isValidCompanySettings(data) {
+      return hasRequiredFields(['company', 'inactiveDays', 'repAliases', 'clientAliases', 'mergeHistory', 'updatedAt', 'updatedByUid'])
+        && hasOnlyAllowedFields(['company', 'inactiveDays', 'repAliases', 'clientAliases', 'mergeHistory', 'updatedAt', 'updatedByUid'])
+        && isValidCompanyMap(data.company)
+        && (data.inactiveDays is int || data.inactiveDays is float) && data.inactiveDays >= 1 && data.inactiveDays <= 3650
+        && data.repAliases is map && data.repAliases.size() <= 500
+        && data.clientAliases is map && data.clientAliases.size() <= 1000
+        && data.mergeHistory is list && data.mergeHistory.size() <= 100
+        && isValidIsoTime(data.updatedAt)
+        && isValidStr(data.updatedByUid, 128);
+    }
+
+    function isValidInvoice(data) {
+      return hasRequiredFields(['id', 'invoiceNo', 'date', 'client', 'rep', 'total', 'paid', 'remaining', 'notes', 'payments', 'updatedAt', 'updatedByUid'])
+        && hasOnlyAllowedFields(['id', 'invoiceNo', 'date', 'client', 'rep', 'total', 'paid', 'remaining', 'notes', 'payments', 'updatedAt', 'updatedByUid'])
+        && isValidStr(data.id, 128) && data.id.size() > 0
+        && isValidStr(data.invoiceNo, 100)
+        && isValidDateStr(data.date)
+        && isValidStr(data.client, 240)
+        && isValidStr(data.rep, 160)
+        && isValidNum(data.total)
+        && isValidNum(data.paid)
+        && isValidNum(data.remaining)
+        && isValidStr(data.notes, 1000)
+        && data.payments is list && data.payments.size() <= 100
+        && isValidIsoTime(data.updatedAt)
+        && isValidStr(data.updatedByUid, 128);
+    }
+
+    function isValidQuotation(data) {
+      return hasRequiredFields(['id', 'quoteNo', 'date', 'client', 'rep', 'total', 'statusRaw', 'notes', 'updatedAt', 'updatedByUid'])
+        && hasOnlyAllowedFields(['id', 'quoteNo', 'date', 'client', 'rep', 'total', 'statusRaw', 'notes', 'updatedAt', 'updatedByUid'])
+        && isValidStr(data.id, 128) && data.id.size() > 0
+        && isValidStr(data.quoteNo, 100)
+        && isValidDateStr(data.date)
+        && isValidStr(data.client, 240)
+        && isValidStr(data.rep, 160)
+        && isValidNum(data.total)
+        && isValidStr(data.statusRaw, 120)
+        && isValidStr(data.notes, 1000)
+        && isValidIsoTime(data.updatedAt)
+        && isValidStr(data.updatedByUid, 128);
+    }
+
+    function isValidSupplierOp(data) {
+      return hasRequiredFields(['id', 'date', 'supplier', 'ref', 'type', 'amount', 'notes', 'updatedAt', 'updatedByUid'])
+        && hasOnlyAllowedFields(['id', 'date', 'supplier', 'ref', 'type', 'amount', 'notes', 'updatedAt', 'updatedByUid'])
+        && isValidStr(data.id, 128) && data.id.size() > 0
+        && isValidDateStr(data.date)
+        && isValidStr(data.supplier, 240)
+        && isValidStr(data.ref, 120)
+        && (data.type == 'debit' || data.type == 'paid')
+        && isValidNonNegNum(data.amount)
+        && isValidStr(data.notes, 1000)
+        && isValidIsoTime(data.updatedAt)
+        && isValidStr(data.updatedByUid, 128);
+    }
+
+    function isValidCustodySettingsMap(s) {
+      return s is map
+        && s.keys().hasOnly(['vatEnabled', 'vatRate'])
+        && (!('vatEnabled' in s) || s.vatEnabled is bool)
+        && (!('vatRate' in s) || ((s.vatRate is int || s.vatRate is float) && s.vatRate >= 0 && s.vatRate <= 100));
+    }
+
+    function isValidCustodyCategoriesMap(cat) {
+      return cat is map
+        && cat.keys().hasOnly(['expense', 'income'])
+        && (!('expense' in cat) || (cat.expense is list && cat.expense.size() <= 200))
+        && (!('income' in cat) || (cat.income is list && cat.income.size() <= 200));
+    }
+
+    function isValidCustodyConfig(data) {
+      return hasRequiredFields(['settings', 'categories', 'custodians', 'activeCustodianId', 'updatedAt', 'updatedByUid'])
+        && hasOnlyAllowedFields(['settings', 'categories', 'custodians', 'activeCustodianId', 'updatedAt', 'updatedByUid'])
+        && isValidCustodySettingsMap(data.settings)
+        && isValidCustodyCategoriesMap(data.categories)
+        && data.custodians is list && data.custodians.size() <= 50
+        && isValidStr(data.activeCustodianId, 128)
+        && isValidIsoTime(data.updatedAt)
+        && isValidStr(data.updatedByUid, 128);
+    }
+
+    function isValidCustodyTx(data) {
+      return hasRequiredFields(['id', 'custodianId', 'date', 'type', 'category', 'amount', 'notes', 'updatedAt', 'updatedByUid'])
+        && hasOnlyAllowedFields(['id', 'custodianId', 'date', 'type', 'category', 'amount', 'party', 'notes', 'updatedAt', 'updatedByUid'])
+        && isValidStr(data.id, 128) && data.id.size() > 0
+        && isValidStr(data.custodianId, 128) && data.custodianId.size() > 0
+        && isValidDateStr(data.date)
+        && (data.type == 'income' || data.type == 'expense')
+        && isValidStr(data.category, 160)
+        && isValidNonNegNum(data.amount)
+        && (!('party' in data) || isValidStr(data.party, 200))
+        && isValidStr(data.notes, 1000)
+        && isValidIsoTime(data.updatedAt)
+        && isValidStr(data.updatedByUid, 128);
+    }
+
+    // 1. Users directory (PII-free) — owner reads self only; only admins list all members
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && isValidUserProfile(request.resource.data)
+        && (
+          (isBootstrappedAdmin()
+            && request.resource.data.role == 'admin'
+            && request.resource.data.active == true
+            && request.resource.data.isOwnerAdmin == true)
+          ||
+          (request.resource.data.role == 'member'
+            && request.resource.data.active == false
+            && request.resource.data.isOwnerAdmin == false)
+        );
+      allow update: if isAuthenticated()
+        && isValidUserProfile(request.resource.data)
+        && areImmutableFieldsUnchanged(['uid', 'createdAt'])
+        && (
+          (isOwner(userId)
+            && isBootstrappedAdmin()
+            && request.resource.data.role == 'admin'
+            && request.resource.data.active == true
+            && request.resource.data.isOwnerAdmin == true)
+          ||
+          (isOwner(userId)
+            && areImmutableFieldsUnchanged(['role', 'active', 'isOwnerAdmin'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']))
+          ||
+          (isAdmin()
+            && !isOwner(userId)
+            && resource.data.get('isOwnerAdmin', false) == false
+            && areImmutableFieldsUnchanged(['isOwnerAdmin', 'displayName', 'photoURL'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'active', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && resource.data.get('isOwnerAdmin', false) == false;
+    }
+
+    // 2. Users private contact info (verified email) — strictly owner or admin; admin-only delete
+    match /users_private/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && isValidUserPrivate(request.resource.data)
+        && request.auth.token.get('email_verified', false) == true
+        && request.resource.data.email == request.auth.token.get('email', '');
+      allow update: if isOwner(userId)
+        && areImmutableFieldsUnchanged(['uid', 'createdAt'])
+        && isValidUserPrivate(request.resource.data)
+        && request.auth.token.get('email_verified', false) == true
+        && request.resource.data.email == request.auth.token.get('email', '');
+      allow delete: if isAdmin();
+    }
+
+    // 3. Global company settings & persistent aliases — Admin writes, Active Members read
+    match /ma_settings/{docId} {
+      allow get: if isActiveMember() && docId == 'company';
+      allow list: if false;
+      allow create, update: if isAdmin()
+        && docId == 'company'
+        && isValidCompanySettings(request.resource.data)
+        && request.resource.data.updatedByUid == request.auth.uid;
+      allow delete: if isAdmin() && docId == 'company';
+    }
+
+    // 4. Sales invoices — Active Members read/create/update; Admin hard-delete
+    match /ma_invoices/{invoiceId} {
+      allow get, list: if isActiveMember();
+      allow create, update: if isActiveMember()
+        && isValidInvoice(request.resource.data)
+        && request.resource.data.id == invoiceId
+        && request.resource.data.updatedByUid == request.auth.uid;
+      allow delete: if isAdmin();
+    }
+
+    // 5. Sales quotations — Active Members read/create/update; Admin hard-delete
+    match /ma_quotations/{quoteId} {
+      allow get, list: if isActiveMember();
+      allow create, update: if isActiveMember()
+        && isValidQuotation(request.resource.data)
+        && request.resource.data.id == quoteId
+        && request.resource.data.updatedByUid == request.auth.uid;
+      allow delete: if isAdmin();
+    }
+
+    // 6. Supplier operations — Active Members read/create/update; Admin hard-delete
+    match /ma_suppliers_ops/{opId} {
+      allow get, list: if isActiveMember();
+      allow create, update: if isActiveMember()
+        && isValidSupplierOp(request.resource.data)
+        && request.resource.data.id == opId
+        && request.resource.data.updatedByUid == request.auth.uid;
+      allow delete: if isAdmin();
+    }
+
+    // 7. Global custody config (custodians, categories, VAT) — Admin writes, Active Members read
+    match /ma_custody_meta/{docId} {
+      allow get: if isActiveMember() && docId == 'config';
+      allow list: if false;
+      allow create, update: if isAdmin()
+        && docId == 'config'
+        && isValidCustodyConfig(request.resource.data)
+        && request.resource.data.updatedByUid == request.auth.uid;
+      allow delete: if isAdmin() && docId == 'config';
+    }
+
+    // 8. Custody movements — Active Members read/create/update; Admin hard-delete
+    match /ma_custody_tx/{txId} {
+      allow get, list: if isActiveMember();
+      allow create, update: if isActiveMember()
+        && isValidCustodyTx(request.resource.data)
+        && request.resource.data.id == txId
+        && request.resource.data.updatedByUid == request.auth.uid;
+      allow delete: if isAdmin();
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

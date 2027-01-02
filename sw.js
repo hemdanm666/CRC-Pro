@@ -1,10 +1,11 @@
-/* MA PRO Service Worker - Network-first with instant in-app update support */
-const APP_VERSION = 'v7';
+/* MA PRO Cloud Service Worker - Network-first with instant in-app update support */
+const APP_VERSION = 'v8';
 const CACHE_NAME = `crc-pro-pwa-${APP_VERSION}`;
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
+  './firebase-applet-config.json',
   './css/styles.css',
   './js/utils.js',
   './js/rep-engine.js',
@@ -14,6 +15,7 @@ const CORE_ASSETS = [
   './js/print-engine.js',
   './js/sales-ui.js',
   './js/other-modules.js',
+  './js/cloud.js',
   './js/app.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -69,13 +71,11 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Always bypass HTTP cache for sw.js itself so updates are detected immediately
   if (url.pathname.endsWith('/sw.js') || url.pathname === '/sw.js') {
     event.respondWith(fetch(new Request(event.request.url, { cache: 'no-store' })));
     return;
   }
 
-  // Network-first (no-store for code/html) with cache fallback for offline support
   const isCode = /\.(html|js|css|json)$/.test(url.pathname) || url.pathname.endsWith('/');
   const netReq = isCode ? new Request(event.request.url, { cache: 'no-store' }) : event.request;
 
