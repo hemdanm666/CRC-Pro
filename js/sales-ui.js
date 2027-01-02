@@ -303,18 +303,23 @@
       const invStLbl = hasInvStPick ? ` (${formatStatusSelectionLabel(invStArr, INV_STATUS_OPTIONS, 'الكل')})` : '';
       reportTitle = (selectedReps.length === 1 ? 'كشف مبيعات وتحصيلات المندوب' : 'كشف فواتير المبيعات التفصيلي') + invStLbl;
       bodyHtml = `<table>
-        <thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>العميل</th>${selectedReps.length !== 1 ? '<th>المندوب</th>' : ''}<th class="num">الإجمالي</th><th class="num">المحصل</th><th class="num">المتبقي</th><th>الحالة</th></tr></thead>
-        <tbody>${filteredInvs.length === 0 ? '<tr><td colspan="8" style="text-align:center;padding:18px;">لا توجد فواتير مطابقة للفلتر المحدد.</td></tr>' :
-          [...filteredInvs].sort((a, b) => a.date.localeCompare(b.date)).map(i => `<tr>
-            <td>${U().esc(i.invoiceNo)}</td>
-            <td class="num" style="text-align:right;">${U().esc(i.date)}</td>
-            <td>${U().esc(i.client)}</td>
-            ${selectedReps.length !== 1 ? `<td>${U().esc(i.rep)}</td>` : ''}
-            <td class="num">${U().fmtNum(i.total)}</td>
-            <td class="num">${U().fmtNum(i.paid)}</td>
-            <td class="num fw-700">${U().fmtNum(i.remaining)}</td>
-            <td>${i.total < 0 ? 'مرتجع' : i.remaining <= 0.01 ? 'مدفوعة' : i.paid > 0.01 ? 'جزئية' : 'غير مدفوعة'}</td>
-          </tr>`).join('')}</tbody>
+        <thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>العميل</th>${selectedReps.length !== 1 ? '<th>المندوب</th>' : ''}<th class="num">الإجمالي</th><th class="num">المحصل</th><th class="num">المتبقي</th><th class="num">مدة التأخير</th></tr></thead>
+        <tbody>${filteredInvs.length === 0 ? `<tr><td colspan="${selectedReps.length !== 1 ? 8 : 7}" style="text-align:center;padding:18px;">لا توجد فواتير مطابقة للفلتر المحدد.</td></tr>` :
+          [...filteredInvs].sort((a, b) => a.date.localeCompare(b.date)).map(i => {
+            const delayDays = U().daysBetweenToday(i.date);
+            const delayText = i.total < 0 ? 'مرتجع' : i.remaining <= 0.01 ? 'مسددة' : `${delayDays} يوم`;
+            const delayColor = i.total < 0 ? '#64748B' : i.remaining <= 0.01 ? '#0B7A4D' : (delayDays > 60 ? '#B83232' : delayDays > 30 ? '#B26A0E' : '#0B253C');
+            return `<tr>
+              <td>${U().esc(i.invoiceNo)}</td>
+              <td class="num" style="text-align:right;">${U().esc(i.date)}</td>
+              <td>${U().esc(i.client)}</td>
+              ${selectedReps.length !== 1 ? `<td>${U().esc(i.rep)}</td>` : ''}
+              <td class="num">${U().fmtNum(i.total)}</td>
+              <td class="num">${U().fmtNum(i.paid)}</td>
+              <td class="num fw-700">${U().fmtNum(i.remaining)}</td>
+              <td class="num fw-700" style="color:${delayColor};">${delayText}</td>
+            </tr>`;
+          }).join('')}</tbody>
         <tfoot><tr>
           <td colspan="${selectedReps.length !== 1 ? 4 : 3}">الإجمالي (${filteredInvs.length} فاتورة)</td>
           <td class="num">${U().fmtNum(U().fromMinor(fNetM))}</td>
@@ -981,11 +986,16 @@
         <div class="card-body p-0">
           <div class="table-wrap">
             <table class="data-table">
-              <thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>العميل</th><th>المندوب</th><th class="num">الإجمالي</th><th class="num">المحصل</th><th class="num">المتبقي</th><th>الحالة</th><th class="center">إجراءات</th></tr></thead>
+              <thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>العميل</th><th>المندوب</th><th class="num">الإجمالي</th><th class="num">المحصل</th><th class="num">المتبقي</th><th class="center">مدة التأخير</th><th class="center">إجراءات</th></tr></thead>
               <tbody>
                 ${list.length === 0 ? '<tr><td colspan="9" class="empty-state">لا توجد فواتير مطابقة.</td></tr>' :
                   list.map(i => {
-                    const st = R().invoiceStatus(i);
+                    const delayDays = U().daysBetweenToday(i.date);
+                    const delayBadgeHtml = i.total < 0
+                      ? '<span class="badge badge-muted">مرتجع</span>'
+                      : i.remaining <= 0.01
+                        ? '<span class="badge badge-success">مسددة</span>'
+                        : `<span class="badge ${delayDays > 60 ? 'badge-danger' : delayDays > 30 ? 'badge-warning' : 'badge-info'}">${delayDays} يوم</span>`;
                     const mismatch = i.total >= 0 && Math.abs((U().toMinor(i.paid) + U().toMinor(i.remaining)) - U().toMinor(i.total)) > 1;
                     return `<tr>
                       <td><span class="code-chip">${U().esc(i.invoiceNo)}</span>${mismatch ? ' <span title="فرق حسابي بين الإجمالي والمدفوع والمتبقي">⚠</span>' : ''}</td>
@@ -995,7 +1005,7 @@
                       <td class="num fw-700">${U().fmtNum(i.total)}</td>
                       <td class="num text-success">${U().fmtNum(i.paid)}</td>
                       <td class="num ${i.remaining > 0 ? 'text-danger fw-600' : 'text-muted'}">${U().fmtNum(i.remaining)}</td>
-                      <td>${statusBadge(st)}</td>
+                      <td class="center">${delayBadgeHtml}</td>
                       <td class="center">
                         <div class="action-btns">
                           ${i.remaining > 0.01 ? `<button type="button" class="btn btn-success-soft btn-xs" data-pay-inv="${U().esc(i.id)}">تحصيل</button>` : ''}
@@ -1028,8 +1038,8 @@
     });
     container.querySelector('#btn-inv-add').addEventListener('click', () => openAddInvoiceModal(ctx));
     container.querySelector('#btn-inv-csv').addEventListener('click', () => {
-      U().exportCSV(`invoices-${U().todayISO()}.csv`, ['رقم الفاتورة', 'التاريخ', 'العميل', 'المندوب', 'الإجمالي', 'المحصل', 'المتبقي', 'ملاحظات'],
-        list.map(i => [i.invoiceNo, i.date, i.client, i.rep, i.total, i.paid, i.remaining, i.notes]));
+      U().exportCSV(`invoices-${U().todayISO()}.csv`, ['رقم الفاتورة', 'التاريخ', 'العميل', 'المندوب', 'الإجمالي', 'المحصل', 'المتبقي', 'مدة التأخير (أيام)', 'ملاحظات'],
+        list.map(i => [i.invoiceNo, i.date, i.client, i.rep, i.total, i.paid, i.remaining, (i.total < 0 || i.remaining <= 0.01) ? 0 : U().daysBetweenToday(i.date), i.notes]));
       ctx.toast('تم تصدير الفواتير إلى CSV', 'success');
     });
     container.querySelectorAll('[data-pay-inv]').forEach(b => b.addEventListener('click', () => openPaymentModal(ctx, b.dataset.payInv)));

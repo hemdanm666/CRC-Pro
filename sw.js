@@ -1,5 +1,5 @@
 /* MA PRO Cloud Service Worker - Network-first with instant in-app update support */
-const APP_VERSION = 'v10';
+const APP_VERSION = 'v11';
 const CACHE_NAME = `crc-pro-pwa-${APP_VERSION}`;
 const CORE_ASSETS = [
   './',
