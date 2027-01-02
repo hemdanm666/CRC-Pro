@@ -37,8 +37,8 @@
         </div>
         <div class="exec-report-meta">
           <strong>${U().esc(reportTitle)}</strong>
-          <div>الفترة: ${U().esc(periodLabel || 'كل الفترات')}</div>
-          <div>تاريخ الطباعة: ${U().todayISO()}</div>
+          <div class="exec-print-date-box">تاريخ الطباعة: ${U().todayISO()}</div>
+          <div class="exec-period-line">الفترة: ${U().esc(periodLabel || 'كل الفترات')}</div>
           ${extraMeta ? `<div>${extraMeta}</div>` : ''}
         </div>
       </div>
@@ -58,10 +58,10 @@
 
     return `
       <div class="rep-hero-banner ${styleCls}">
-        <span class="rep-hero-corner tl">${CORNER_SVG.replace('class="rep-hero-corner"', 'width="22" height="22"')}</span>
-        <span class="rep-hero-corner tr">${CORNER_SVG.replace('class="rep-hero-corner"', 'width="22" height="22"')}</span>
-        <span class="rep-hero-corner bl">${CORNER_SVG.replace('class="rep-hero-corner"', 'width="22" height="22"')}</span>
-        <span class="rep-hero-corner br">${CORNER_SVG.replace('class="rep-hero-corner"', 'width="22" height="22"')}</span>
+        <span class="rep-hero-corner tl">${CORNER_SVG.replace('class="rep-hero-corner"', 'width="26" height="26"')}</span>
+        <span class="rep-hero-corner tr">${CORNER_SVG.replace('class="rep-hero-corner"', 'width="26" height="26"')}</span>
+        <span class="rep-hero-corner bl">${CORNER_SVG.replace('class="rep-hero-corner"', 'width="26" height="26"')}</span>
+        <span class="rep-hero-corner br">${CORNER_SVG.replace('class="rep-hero-corner"', 'width="26" height="26"')}</span>
 
         <div class="rep-hero-eyebrow">✦ ${U().esc(eyebrow)} ✦</div>
         <div class="rep-hero-name ${isSingle ? '' : 'multi'}">${U().esc(displayName)}</div>
@@ -75,6 +75,7 @@
         <div class="rep-hero-sub">
           <span class="rep-hero-pill">${U().esc(reportTitle)}</span>
           <span class="rep-hero-pill">الفترة: ${U().esc(periodLabel || 'كل الفترات')}</span>
+          <span class="rep-hero-pill rep-hero-date-pill">تاريخ الطباعة: ${U().todayISO()}</span>
         </div>
       </div>
     `;

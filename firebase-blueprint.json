@@ -2,13 +2,13 @@
   "entities": {
     "UserProfile": {
       "title": "User Profile & Role",
-      "description": "PII-free member directory document controlling role (admin/member) and activation status.",
+      "description": "PII-free member directory document controlling role (admin/editor/viewer) and activation status.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "description": "Firebase Auth UID", "maxLength": 128 },
         "displayName": { "type": "string", "description": "Display name", "maxLength": 100 },
         "photoURL": { "type": "string", "description": "Avatar URL", "maxLength": 2048 },
-        "role": { "type": "string", "description": "admin or member", "maxLength": 20 },
+        "role": { "type": "string", "description": "admin, editor, viewer, or legacy member", "maxLength": 20 },
         "active": { "type": "boolean", "description": "Whether admin approved workspace access" },
         "isOwnerAdmin": { "type": "boolean", "description": "True only for bootstrapped owner admin" },
         "createdAt": { "type": "string", "description": "ISO timestamp", "maxLength": 64 },

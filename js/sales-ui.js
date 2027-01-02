@@ -860,20 +860,25 @@
     const dueClientsCount = an.clients.filter(c => c.remaining > 0.01).length;
     const displayRows = dueOnly ? baseRows.filter(c => c.remaining > 0.01) : baseRows;
 
-    const dueTotalM = displayRows.filter(c => c.remaining > 0.01).reduce((s, c) => s + U().toMinor(c.remaining), 0);
+    const dueRows = displayRows.filter(c => c.remaining > 0.01);
+    const dueTotalM = dueRows.reduce((s, c) => s + U().toMinor(c.remaining), 0);
     const paidSumM = displayRows.reduce((s, c) => s + U().toMinor(c.paid), 0);
-    const b0M = displayRows.reduce((s, c) => s + U().toMinor(c.b0), 0);
-    const b30M = displayRows.reduce((s, c) => s + U().toMinor(c.b30), 0);
-    const b60M = displayRows.reduce((s, c) => s + U().toMinor(c.b60), 0);
-    const b90M = displayRows.reduce((s, c) => s + U().toMinor(c.b90), 0);
+    const maxDelay = dueRows.length ? Math.max(...dueRows.map(c => Number(c.maxOverdueDays) || 0)) : 0;
+    const avgDelay = dueRows.length ? Math.round(dueRows.reduce((s, c) => s + (Number(c.maxOverdueDays) || 0), 0) / dueRows.length) : 0;
+
+    const delayBadge = (c) => {
+      if (c.remaining <= 0.01) return '<span class="badge badge-success">مسددة</span>';
+      const d = Number(c.maxOverdueDays) || 0;
+      const cls = d > 60 ? 'badge-danger' : d > 30 ? 'badge-warning' : 'badge-info';
+      return `<span class="badge ${cls}" style="font-size:0.84rem;padding:4px 10px;">${d} يوم</span>${c.oldestDueDate ? `<div class="fs-xs text-muted" style="margin-top:2px;">من ${U().esc(c.oldestDueDate)}</div>` : ''}`;
+    };
 
     container.innerHTML = `
       <div class="kpi-grid">
-        <div class="kpi-card accent-crimson"><div class="kpi-label">إجمالي المستحق عليهم فقط</div><div class="kpi-value text-danger">${U().fmtMoney(U().fromMinor(dueTotalM), cur)}</div><div class="kpi-sub"><span>${displayRows.filter(c => c.remaining > 0.01).length} عميل مستحق</span></div></div>
-        <div class="kpi-card accent-emerald"><div class="kpi-label">جاري (0 - 30 يوم)</div><div class="kpi-value text-success">${U().fmtMoney(U().fromMinor(b0M), cur)}</div></div>
-        <div class="kpi-card accent-amber"><div class="kpi-label">31 - 60 يوم</div><div class="kpi-value text-warning">${U().fmtMoney(U().fromMinor(b30M), cur)}</div></div>
-        <div class="kpi-card accent-crimson"><div class="kpi-label">61 - 90 يوم</div><div class="kpi-value text-danger">${U().fmtMoney(U().fromMinor(b60M), cur)}</div></div>
-        <div class="kpi-card accent-crimson"><div class="kpi-label">أكثر من 90 يوم</div><div class="kpi-value text-danger">${U().fmtMoney(U().fromMinor(b90M), cur)}</div></div>
+        <div class="kpi-card accent-crimson"><div class="kpi-label">إجمالي المستحق عليهم فقط</div><div class="kpi-value text-danger">${U().fmtMoney(U().fromMinor(dueTotalM), cur)}</div><div class="kpi-sub"><span>${dueRows.length} عميل مستحق</span></div></div>
+        <div class="kpi-card accent-navy"><div class="kpi-label">عدد العملاء المعروضين</div><div class="kpi-value">${displayRows.length}</div></div>
+        <div class="kpi-card ${maxDelay > 60 ? 'accent-crimson' : maxDelay > 30 ? 'accent-amber' : 'accent-emerald'}"><div class="kpi-label">أطول مدة تأخير عن السداد</div><div class="kpi-value ${maxDelay > 60 ? 'text-danger' : maxDelay > 30 ? 'text-warning' : 'text-success'}">${maxDelay} يوم</div></div>
+        <div class="kpi-card accent-teal"><div class="kpi-label">متوسط مدة التأخير</div><div class="kpi-value text-teal">${avgDelay} يوم</div></div>
       </div>
       <div class="toolbar">
         <div class="toolbar-group">
@@ -893,19 +898,16 @@
         <div class="card-body p-0">
           <div class="table-wrap">
             <table class="data-table">
-              <thead><tr><th>العميل / الشركة</th><th>المندوب</th><th class="num">الفواتير</th><th class="num">المحصل</th><th class="num">المستحق عليهم</th><th class="num">0-30</th><th class="num">31-60</th><th class="num">61-90</th><th class="num">+90</th><th>حالة الدفع</th><th>النشاط</th></tr></thead>
+              <thead><tr><th>العميل / الشركة</th><th>المندوب</th><th class="num">الفواتير</th><th class="num">المحصل</th><th class="num">المستحق عليهم</th><th class="center">مدة التأخير (أيام)</th><th>حالة الدفع</th><th>النشاط</th></tr></thead>
               <tbody>
-                ${displayRows.length === 0 ? '<tr><td colspan="11" class="empty-state">لا توجد نتائج مطابقة للبحث أو الفلتر المحدد.</td></tr>' :
+                ${displayRows.length === 0 ? '<tr><td colspan="8" class="empty-state">لا توجد نتائج مطابقة للبحث أو الفلتر المحدد.</td></tr>' :
                   displayRows.map(c => `<tr>
                     <td class="fw-700">${U().esc(c.client)}</td>
                     <td>${U().esc(c.rep)}</td>
                     <td class="num">${c.invCount}</td>
                     <td class="num text-success">${U().fmtNum(c.paid)}</td>
                     <td class="num fw-700 ${c.remaining > 0.01 ? 'text-danger' : 'text-success'}">${c.remaining > 0.01 ? U().fmtNum(c.remaining) : '0.00'}</td>
-                    <td class="num">${c.b0 ? U().fmtNum(c.b0) : '-'}</td>
-                    <td class="num">${c.b30 ? U().fmtNum(c.b30) : '-'}</td>
-                    <td class="num">${c.b60 ? U().fmtNum(c.b60) : '-'}</td>
-                    <td class="num text-danger">${c.b90 ? U().fmtNum(c.b90) : '-'}</td>
+                    <td class="center">${delayBadge(c)}</td>
                     <td>${payBadge(c)}</td>
                     <td>${c.isActive ? '<span class="badge badge-success">نشط</span>' : `<span class="badge badge-warning">خامل (${c.daysInactive}ي)</span>`}</td>
                   </tr>`).join('')}
@@ -916,10 +918,7 @@
                     <td colspan="3">الإجمالي (${displayRows.length} عميل)</td>
                     <td class="num text-success">${U().fmtNum(U().fromMinor(paidSumM))}</td>
                     <td class="num text-danger">${U().fmtMoney(U().fromMinor(dueTotalM), cur)}</td>
-                    <td class="num">${U().fmtNum(U().fromMinor(b0M))}</td>
-                    <td class="num">${U().fmtNum(U().fromMinor(b30M))}</td>
-                    <td class="num">${U().fmtNum(U().fromMinor(b60M))}</td>
-                    <td class="num text-danger">${U().fmtNum(U().fromMinor(b90M))}</td>
+                    <td class="center fs-xs">متوسط: ${dueRows.length ? `${avgDelay} يوم` : '-'}</td>
                     <td colspan="2" class="fs-xs">المستحق فقط</td>
                   </tr>
                 </tfoot>
@@ -939,10 +938,10 @@
     container.querySelector('#chk-bal-due-only').addEventListener('change', e => { ctx.ui.balancesDueOnly = e.target.checked; ctx.render(); });
     container.querySelector('#btn-bal-print').addEventListener('click', () => openSalesPrint(ctx, null, 'sales-balances'));
     container.querySelector('#btn-bal-csv').addEventListener('click', () => {
-      U().exportCSV(`client-aging-${U().todayISO()}.csv`, ['العميل', 'المندوب', 'الفواتير', 'المستحق فقط', '0-30', '31-60', '61-90', '+90', 'حالة الدفع', 'آخر فاتورة'],
-        [...displayRows.map(c => [c.client, c.rep, c.invCount, c.remaining > 0 ? c.remaining : 0, c.b0, c.b30, c.b60, c.b90, clientPayStatus(c), c.lastDate]),
-         ['الإجمالي (المستحق فقط)', '', '', U().fromMinor(dueTotalM), U().fromMinor(b0M), U().fromMinor(b30M), U().fromMinor(b60M), U().fromMinor(b90M), '', '']]);
-      ctx.toast('تم تصدير تقرير أرصدة وأعمار العملاء', 'success');
+      U().exportCSV(`client-overdue-${U().todayISO()}.csv`, ['العميل', 'المندوب', 'الفواتير', 'المستحق فقط', 'تاريخ أقدم فاتورة غير مسددة', 'مدة التأخير (أيام)', 'حالة الدفع', 'آخر فاتورة'],
+        [...displayRows.map(c => [c.client, c.rep, c.invCount, c.remaining > 0 ? c.remaining : 0, c.remaining > 0.01 ? c.oldestDueDate : '', c.remaining > 0.01 ? c.maxOverdueDays : 0, clientPayStatus(c), c.lastDate]),
+         ['الإجمالي (المستحق فقط)', '', '', U().fromMinor(dueTotalM), '', dueRows.length ? avgDelay : 0, '', '']]);
+      ctx.toast('تم تصدير تقرير أرصدة ومدة المديونية', 'success');
     });
   }
 

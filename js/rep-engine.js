@@ -575,7 +575,8 @@
         clientMap.set(cKey, {
           client: cDisp, clientKey: ck, rep: rep.name, repKey: repK,
           invCount: 0, netM: 0, paidM: 0, remM: 0,
-          b0M: 0, b30M: 0, b60M: 0, b90M: 0, lastDate: ''
+          b0M: 0, b30M: 0, b60M: 0, b90M: 0, lastDate: '',
+          oldestDueDate: '', maxOverdueDays: 0
         });
       }
       const cb = clientMap.get(cKey);
@@ -585,6 +586,10 @@
         else if (days <= 60) cb.b30M += rM;
         else if (days <= 90) cb.b60M += rM;
         else cb.b90M += rM;
+        if (inv.date && (!cb.oldestDueDate || inv.date < cb.oldestDueDate)) {
+          cb.oldestDueDate = inv.date;
+        }
+        if (days > cb.maxOverdueDays) cb.maxOverdueDays = days;
       }
       if (inv.date && (!cb.lastDate || inv.date > cb.lastDate)) cb.lastDate = inv.date;
     });
@@ -690,6 +695,8 @@
         b30: U().fromMinor(c.b30M),
         b60: U().fromMinor(c.b60M),
         b90: U().fromMinor(c.b90M),
+        oldestDueDate: c.oldestDueDate,
+        maxOverdueDays: c.remM > 1 ? c.maxOverdueDays : 0,
         lastDate: c.lastDate,
         daysInactive: days,
         isActive: days <= threshold

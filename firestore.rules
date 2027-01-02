@@ -1,9 +1,9 @@
 rules_version = '2';
 
 // Assumed Data Model (MA PRO Cloud):
-// - /users/{userId} (PII-free): uid, displayName, photoURL?, role ('admin'|'member'), active (bool), isOwnerAdmin (bool), createdAt (ISO), updatedAt (ISO)
+// - /users/{userId} (PII-free): uid, displayName, photoURL?, role ('admin'|'editor'|'viewer'|legacy 'member'), active (bool), isOwnerAdmin (bool), createdAt (ISO), updatedAt (ISO)
 // - /users_private/{userId}: uid, email (verified token email), createdAt (ISO), updatedAt (ISO)
-// - /ma_settings/company: company (bounded map), inactiveDays (1..3650), repAliases (map<=500), clientAliases (map<=1000), mergeHistory (list<=100), updatedAt (ISO), updatedByUid
+// - /ma_settings/company: company (bounded map), inactiveDays (int 1..3650), repAliases (map<=500), clientAliases (map<=1000), mergeHistory (list<=100), updatedAt (ISO), updatedByUid
 // - /ma_invoices/{invoiceId}: id, invoiceNo, date, client, rep, total, paid, remaining, notes, payments (list<=100), updatedAt (ISO), updatedByUid
 // - /ma_quotations/{quoteId}: id, quoteNo, date, client, rep, total, statusRaw, notes, updatedAt (ISO), updatedByUid
 // - /ma_suppliers_ops/{opId}: id, date, supplier, ref, type ('debit'|'paid'), amount (>=0), notes, updatedAt (ISO), updatedByUid
@@ -11,10 +11,10 @@ rules_version = '2';
 // - /ma_custody_tx/{txId}: id, custodianId, date, type ('income'|'expense'), category, amount (>=0), party?, notes, updatedAt (ISO), updatedByUid
 //
 // Access Matrix:
-// - /users/{userId}: get: owner or admin; list: admin only; create: self (non-owner MUST be role=='member' && active==false && isOwnerAdmin==false; bootstrapped owner may set admin/active/isOwnerAdmin); update: self (displayName/photoURL/updatedAt only, or bootstrapped owner self-elevation) OR admin (role/active/updatedAt only on non-owner docs); delete: admin (cannot delete isOwnerAdmin)
-// - /users_private/{userId}: get: owner or admin; list: admin only; create/update: owner (email_verified==true && email matches token email); delete: admin only
+// - /users/{userId}: get: owner or admin; list: admin only; create: self (non-owner MUST be role=='viewer' && active==false && isOwnerAdmin==false; bootstrapped owner may set admin/active/isOwnerAdmin); update: self (displayName/photoURL/updatedAt only, or bootstrapped owner self-elevation) OR admin (role/active/updatedAt only on non-owner docs); delete: admin (non-self, cannot delete isOwnerAdmin)
+// - /users_private/{userId}: get: owner or admin; list: admin only; create/update: owner (email_verified==true && email matches token email); delete: admin only (owner protected)
 // - /ma_settings/company, /ma_custody_meta/config: get: active member (exact docId only); list: denied; create/update/delete: admin only
-// - /ma_invoices, /ma_quotations, /ma_suppliers_ops, /ma_custody_tx: get/list/create/update: active member (strict schema/size validation); delete: admin only
+// - /ma_invoices, /ma_quotations, /ma_suppliers_ops, /ma_custody_tx: get/list: active member; create/update: editor/admin (strict schema/size validation); delete: admin only
 // - All other paths: denied by default.
 
 service cloud.firestore {
@@ -55,7 +55,17 @@ service cloud.firestore {
       return isBootstrappedAdmin()
         || (isAuthenticated()
             && userDocExists()
-            && userDocData().get('active', false) == true);
+            && userDocData().get('active', false) == true
+            && userDocData().get('role', '') in ['admin', 'editor', 'viewer', 'member']);
+    }
+
+    // Viewers (role == 'viewer') are strictly read-only; editors/legacy members/admins can write operational docs
+    function isEditorOrAdmin() {
+      return isBootstrappedAdmin()
+        || (isAuthenticated()
+            && userDocExists()
+            && userDocData().get('active', false) == true
+            && userDocData().get('role', '') in ['admin', 'editor', 'member']);
     }
 
     function hasRequiredFields(fields) {
@@ -91,7 +101,7 @@ service cloud.firestore {
       return val is string
         && val.size() >= 20
         && val.size() <= 40
-        && val.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z$");
+        && val.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$");
     }
 
     function isValidDateStr(val) {
@@ -114,7 +124,7 @@ service cloud.firestore {
         && isValidStr(data.uid, 128) && data.uid.size() > 0
         && isValidStr(data.displayName, 100)
         && (!('photoURL' in data) || isValidOptionalHttpsUrl(data.photoURL))
-        && (data.role == 'admin' || data.role == 'member')
+        && (data.role in ['admin', 'editor', 'viewer', 'member'])
         && data.active is bool
         && data.isOwnerAdmin is bool
         && isValidIsoTime(data.createdAt)
@@ -142,7 +152,7 @@ service cloud.firestore {
         && (!('address' in c) || isValidStr(c.address, 300))
         && (!('currency' in c) || isValidStr(c.currency, 20))
         && (!('footerNote' in c) || isValidStr(c.footerNote, 300))
-        && (!('logo' in c) || isValidStr(c.logo, 180000))
+        && (!('logo' in c) || (isValidStr(c.logo, 180000) && (c.logo == '' || c.logo.matches("^https://.*") || c.logo.matches("^data:image/(png|jpeg|jpg|webp|gif);base64,.*"))))
         && (!('printStyle' in c) || isValidStr(c.printStyle, 30));
     }
 
@@ -150,7 +160,7 @@ service cloud.firestore {
       return hasRequiredFields(['company', 'inactiveDays', 'repAliases', 'clientAliases', 'mergeHistory', 'updatedAt', 'updatedByUid'])
         && hasOnlyAllowedFields(['company', 'inactiveDays', 'repAliases', 'clientAliases', 'mergeHistory', 'updatedAt', 'updatedByUid'])
         && isValidCompanyMap(data.company)
-        && (data.inactiveDays is int || data.inactiveDays is float) && data.inactiveDays >= 1 && data.inactiveDays <= 3650
+        && data.inactiveDays is int && data.inactiveDays >= 1 && data.inactiveDays <= 3650
         && data.repAliases is map && data.repAliases.size() <= 500
         && data.clientAliases is map && data.clientAliases.size() <= 1000
         && data.mergeHistory is list && data.mergeHistory.size() <= 100
@@ -257,7 +267,7 @@ service cloud.firestore {
             && request.resource.data.active == true
             && request.resource.data.isOwnerAdmin == true)
           ||
-          (request.resource.data.role == 'member'
+          (request.resource.data.role == 'viewer'
             && request.resource.data.active == false
             && request.resource.data.isOwnerAdmin == false)
         );
@@ -281,10 +291,10 @@ service cloud.firestore {
             && areImmutableFieldsUnchanged(['isOwnerAdmin', 'displayName', 'photoURL'])
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'active', 'updatedAt']))
         );
-      allow delete: if isAdmin() && resource.data.get('isOwnerAdmin', false) == false;
+      allow delete: if isAdmin() && !isOwner(userId) && resource.data.get('isOwnerAdmin', false) == false;
     }
 
-    // 2. Users private contact info (verified email) — strictly owner or admin; admin-only delete
+    // 2. Users private contact info (verified email) — strictly owner or admin; admin-only delete (owner protected)
     match /users_private/{userId} {
       allow get: if isOwner(userId) || isAdmin();
       allow list: if isAdmin();
@@ -298,7 +308,9 @@ service cloud.firestore {
         && isValidUserPrivate(request.resource.data)
         && request.auth.token.get('email_verified', false) == true
         && request.resource.data.email == request.auth.token.get('email', '');
-      allow delete: if isAdmin();
+      allow delete: if isAdmin()
+        && (!exists(/databases/$(database)/documents/users/$(userId))
+            || get(/databases/$(database)/documents/users/$(userId)).data.get('isOwnerAdmin', false) == false);
     }
 
     // 3. Global company settings & persistent aliases — Admin writes, Active Members read
@@ -312,30 +324,30 @@ service cloud.firestore {
       allow delete: if isAdmin() && docId == 'company';
     }
 
-    // 4. Sales invoices — Active Members read/create/update; Admin hard-delete
+    // 4. Sales invoices — Active Members read; Editors/Admins create/update; Admin hard-delete
     match /ma_invoices/{invoiceId} {
       allow get, list: if isActiveMember();
-      allow create, update: if isActiveMember()
+      allow create, update: if isEditorOrAdmin()
         && isValidInvoice(request.resource.data)
         && request.resource.data.id == invoiceId
         && request.resource.data.updatedByUid == request.auth.uid;
       allow delete: if isAdmin();
     }
 
-    // 5. Sales quotations — Active Members read/create/update; Admin hard-delete
+    // 5. Sales quotations — Active Members read; Editors/Admins create/update; Admin hard-delete
     match /ma_quotations/{quoteId} {
       allow get, list: if isActiveMember();
-      allow create, update: if isActiveMember()
+      allow create, update: if isEditorOrAdmin()
         && isValidQuotation(request.resource.data)
         && request.resource.data.id == quoteId
         && request.resource.data.updatedByUid == request.auth.uid;
       allow delete: if isAdmin();
     }
 
-    // 6. Supplier operations — Active Members read/create/update; Admin hard-delete
+    // 6. Supplier operations — Active Members read; Editors/Admins create/update; Admin hard-delete
     match /ma_suppliers_ops/{opId} {
       allow get, list: if isActiveMember();
-      allow create, update: if isActiveMember()
+      allow create, update: if isEditorOrAdmin()
         && isValidSupplierOp(request.resource.data)
         && request.resource.data.id == opId
         && request.resource.data.updatedByUid == request.auth.uid;
@@ -353,10 +365,10 @@ service cloud.firestore {
       allow delete: if isAdmin() && docId == 'config';
     }
 
-    // 8. Custody movements — Active Members read/create/update; Admin hard-delete
+    // 8. Custody movements — Active Members read; Editors/Admins create/update; Admin hard-delete
     match /ma_custody_tx/{txId} {
       allow get, list: if isActiveMember();
-      allow create, update: if isActiveMember()
+      allow create, update: if isEditorOrAdmin()
         && isValidCustodyTx(request.resource.data)
         && request.resource.data.id == txId
         && request.resource.data.updatedByUid == request.auth.uid;

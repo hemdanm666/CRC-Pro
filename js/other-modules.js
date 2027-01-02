@@ -1281,10 +1281,10 @@
     });
   }
 
-  // ---------- 5. TEAM & ADMIN ROLE MANAGEMENT (Admin Only) ----------
+  // ---------- 5. TEAM & GRANULAR PERMISSIONS MANAGEMENT (Admin Only) ----------
   function renderTeam(container, ctx) {
     const cloud = global.MaCloud;
-    const me = cloud ? cloud.getAuthSummary() : { isOwnerAdmin: false, role: 'member', uid: '' };
+    const me = cloud ? cloud.getAuthSummary() : { isOwnerAdmin: false, role: 'viewer', uid: '' };
     if (!cloud || me.role !== 'admin') {
       container.innerHTML = `<div class="card"><div class="card-body empty-state" style="padding:48px 20px;">
         <div style="font-size:2.2rem;margin-bottom:8px;">🔒</div>
@@ -1294,14 +1294,27 @@
       return;
     }
 
+    const filterMode = ctx.ui.teamFilter || 'all'; // all | pending | active
+    const roleLabel = (role, isOwner) => {
+      if (isOwner) return '<span class="badge badge-info">👑 مالك النظام (أدمن)</span>';
+      if (role === 'admin') return '<span class="badge badge-teal">أدمن (تحكم كامل)</span>';
+      if (role === 'editor' || role === 'member') return '<span class="badge badge-success">إضافة بيانات</span>';
+      return '<span class="badge badge-warning">مشاهدة التقارير فقط</span>';
+    };
+
     container.innerHTML = `
       <div class="card mb-12">
         <div class="card-body flex-between flex-wrap gap-8">
           <div>
-            <div class="fw-700 text-navy" style="font-size:1.05rem;">إدارة الأعضاء وتعيين صلاحيات الأدمن</div>
-            <div class="fs-xs text-muted">أي حساب جديد يدخل تلقائيًا بحالة «بانتظار الموافقة» حتى تفعّله أو تجعله أدمن لحماية بياناتك السحابية.</div>
+            <div class="fw-700 text-navy" style="font-size:1.05rem;">إدارة جميع الأعضاء وتحديد الصلاحيات</div>
+            <div class="fs-xs text-muted">اضغط <strong>«✓ قبول العضو»</strong> للموافقة على العضو الجديد مع اختيار صلاحيته: <strong>إضافة بيانات</strong> أو <strong>مشاهدة التقارير فقط</strong> أو <strong>أدمن</strong>.</div>
           </div>
-          <button type="button" class="btn btn-secondary btn-sm" id="team-refresh-btn">↻ تحديث القائمة</button>
+          <div class="flex gap-6 flex-wrap">
+            <button type="button" class="btn ${filterMode === 'all' ? 'btn-navy' : 'btn-secondary'} btn-sm" data-team-filter="all">جميع الأعضاء</button>
+            <button type="button" class="btn ${filterMode === 'pending' ? 'btn-navy' : 'btn-secondary'} btn-sm" data-team-filter="pending">بانتظار القبول</button>
+            <button type="button" class="btn ${filterMode === 'active' ? 'btn-navy' : 'btn-secondary'} btn-sm" data-team-filter="active">المفعّلون</button>
+            <button type="button" class="btn btn-primary btn-sm" id="team-refresh-btn">↻ تحديث</button>
+          </div>
         </div>
       </div>
       <div id="team-kpis" class="kpi-grid"></div>
@@ -1314,6 +1327,11 @@
       </div>
     `;
 
+    container.querySelectorAll('[data-team-filter]').forEach(b => b.addEventListener('click', () => {
+      ctx.ui.teamFilter = b.dataset.teamFilter;
+      ctx.render();
+    }));
+
     const loadAndDraw = async () => {
       const kpiEl = container.querySelector('#team-kpis');
       const wrap = container.querySelector('#team-table-wrap');
@@ -1322,33 +1340,37 @@
         const members = await cloud.listMembers();
         const pendingCnt = members.filter(m => !m.active).length;
         const adminCnt = members.filter(m => m.active && m.role === 'admin').length;
-        const activeMemCnt = members.filter(m => m.active && m.role !== 'admin').length;
+        const editorCnt = members.filter(m => m.active && (m.role === 'editor' || m.role === 'member')).length;
+        const viewerCnt = members.filter(m => m.active && m.role === 'viewer').length;
+
+        const shown = members.filter(m => {
+          if (filterMode === 'pending') return !m.active;
+          if (filterMode === 'active') return Boolean(m.active);
+          return true;
+        });
 
         kpiEl.innerHTML = `
-          <div class="kpi-card accent-navy"><div class="kpi-label">إجمالي الحسابات</div><div class="kpi-value">${members.length}</div></div>
-          <div class="kpi-card accent-teal"><div class="kpi-label">الأدمن المفعّلون</div><div class="kpi-value text-teal">${adminCnt}</div></div>
-          <div class="kpi-card accent-emerald"><div class="kpi-label">الأعضاء المفعّلون</div><div class="kpi-value text-success">${activeMemCnt}</div></div>
-          <div class="kpi-card accent-amber"><div class="kpi-label">بانتظار الموافقة</div><div class="kpi-value text-warning">${pendingCnt}</div></div>
+          <div class="kpi-card accent-navy"><div class="kpi-label">إجمالي الأعضاء</div><div class="kpi-value">${members.length}</div></div>
+          <div class="kpi-card accent-amber"><div class="kpi-label">بانتظار القبول</div><div class="kpi-value text-warning">${pendingCnt}</div></div>
+          <div class="kpi-card accent-teal"><div class="kpi-label">أدمن</div><div class="kpi-value text-teal">${adminCnt}</div></div>
+          <div class="kpi-card accent-emerald"><div class="kpi-label">إضافة بيانات</div><div class="kpi-value text-success">${editorCnt}</div></div>
+          <div class="kpi-card accent-navy"><div class="kpi-label">مشاهدة التقارير فقط</div><div class="kpi-value">${viewerCnt}</div></div>
         `;
 
         wrap.innerHTML = `
           <table class="data-table">
-            <thead><tr><th>العضو</th><th>البريد الإلكتروني</th><th>الصلاحية</th><th>الحالة</th><th class="center">الإجراءات</th></tr></thead>
+            <thead><tr><th>العضو</th><th>البريد الإلكتروني</th><th>الصلاحية الحالية</th><th>الحالة</th><th class="center">قبول وتحديد الصلاحية / إجراءات</th></tr></thead>
             <tbody>
-              ${members.length === 0 ? '<tr><td colspan="5" class="empty-state">لا توجد حسابات مسجلة بعد.</td></tr>' :
-                members.map(m => {
+              ${shown.length === 0 ? '<tr><td colspan="5" class="empty-state">لا توجد حسابات مطابقة للتصفية الحالية.</td></tr>' :
+                shown.map(m => {
                   const isOwner = Boolean(m.isOwnerAdmin);
                   const isSelf = m.uid === me.uid;
-                  const roleBadge = isOwner
-                    ? '<span class="badge badge-info">👑 مالك النظام (أدمن)</span>'
-                    : m.role === 'admin'
-                      ? '<span class="badge badge-teal">أدمن</span>'
-                      : '<span class="badge badge-muted">عضو</span>';
+                  const normRole = cloud.normalizeRole ? cloud.normalizeRole(m.role) : m.role;
                   const statusBadge = m.active
                     ? '<span class="badge badge-success">مفعّل</span>'
-                    : '<span class="badge badge-warning">⏳ بانتظار التفعيل</span>';
+                    : '<span class="badge badge-warning">⏳ بانتظار القبول</span>';
                   const safeAvatar = (m.photoURL && /^https?:\/\//i.test(m.photoURL)) ? m.photoURL : 'icons/icon-192.png';
-                  return `<tr>
+                  return `<tr style="${!m.active ? 'background:rgba(178,106,14,0.05);' : ''}">
                     <td>
                       <div style="display:flex;align-items:center;gap:10px;">
                         <img src="${U().esc(safeAvatar)}" alt="" class="member-row-avatar" />
@@ -1358,13 +1380,22 @@
                       </div>
                     </td>
                     <td dir="ltr" style="text-align:right;font-size:0.82rem;">${m.email ? U().esc(m.email) : '<span class="fs-xs text-warning">بريد غير مؤكد بعد</span>'}</td>
-                    <td>${roleBadge}</td>
+                    <td>${roleLabel(normRole, isOwner)}</td>
                     <td>${statusBadge}</td>
                     <td class="center">
-                      ${isOwner ? '<span class="fs-xs text-muted">محمي</span>' : `
-                        <div class="action-btns">
-                          <button type="button" class="btn ${m.active ? 'btn-secondary' : 'btn-success-soft'} btn-xs" data-toggle-active="${U().esc(m.uid)}" data-next-active="${m.active ? '0' : '1'}">${m.active ? 'إيقاف' : '✓ تفعيل'}</button>
-                          <button type="button" class="btn btn-primary btn-xs" data-toggle-role="${U().esc(m.uid)}" data-next-role="${m.role === 'admin' ? 'member' : 'admin'}">${m.role === 'admin' ? 'خفض إلى عضو' : 'ترقية لأدمن'}</button>
+                      ${isOwner ? '<span class="fs-xs text-muted">محمي بالكامل</span>' : `
+                        <div class="action-btns" style="flex-wrap:wrap;justify-content:center;">
+                          <select class="form-control input-sm member-role-sel" data-role-for="${U().esc(m.uid)}" style="width:160px;height:28px;font-size:0.78rem;padding:2px 6px;">
+                            <option value="viewer" ${normRole === 'viewer' ? 'selected' : ''}>مشاهدة التقارير فقط</option>
+                            <option value="editor" ${normRole === 'editor' ? 'selected' : ''}>إضافة وتعديل البيانات</option>
+                            <option value="admin" ${normRole === 'admin' ? 'selected' : ''}>أدمن (تحكم كامل)</option>
+                          </select>
+                          ${!m.active ? `
+                            <button type="button" class="btn btn-success-soft btn-xs" data-approve-member="${U().esc(m.uid)}" style="font-weight:800;">✓ قبول العضو</button>
+                          ` : `
+                            <button type="button" class="btn btn-primary btn-xs" data-save-role="${U().esc(m.uid)}">حفظ الصلاحية</button>
+                            <button type="button" class="btn btn-secondary btn-xs" data-toggle-active="${U().esc(m.uid)}" data-next-active="0">إيقاف</button>
+                          `}
                           ${!isSelf ? `<button type="button" class="btn btn-danger-soft btn-xs" data-del-member="${U().esc(m.uid)}" data-member-name="${U().esc(m.displayName || m.email || '')}">حذف</button>` : ''}
                         </div>
                       `}
@@ -1374,6 +1405,37 @@
             </tbody>
           </table>
         `;
+
+        const getPickedRole = (uid) => {
+          const sel = wrap.querySelector(`[data-role-for="${CSS.escape(uid)}"]`);
+          return sel ? sel.value : 'viewer';
+        };
+
+        wrap.querySelectorAll('[data-approve-member]').forEach(b => b.addEventListener('click', async () => {
+          const uid = b.dataset.approveMember;
+          const role = getPickedRole(uid);
+          const roleText = role === 'admin' ? 'أدمن' : role === 'editor' ? 'إضافة بيانات' : 'مشاهدة التقارير فقط';
+          try {
+            await cloud.approveMember(uid, role);
+            ctx.toast(`تم قبول العضو وتعيين صلاحيته: «${roleText}»`, 'success');
+            loadAndDraw();
+          } catch (err) {
+            ctx.toast('تعذر قبول العضو: ' + (err?.message || err), 'error');
+          }
+        }));
+
+        wrap.querySelectorAll('[data-save-role]').forEach(b => b.addEventListener('click', async () => {
+          const uid = b.dataset.saveRole;
+          const role = getPickedRole(uid);
+          const roleText = role === 'admin' ? 'أدمن' : role === 'editor' ? 'إضافة بيانات' : 'مشاهدة التقارير فقط';
+          try {
+            await cloud.setMemberRole(uid, role);
+            ctx.toast(`تم تحديث الصلاحية إلى «${roleText}»`, 'success');
+            loadAndDraw();
+          } catch (err) {
+            ctx.toast('تعذر تغيير الصلاحية: ' + (err?.message || err), 'error');
+          }
+        }));
 
         wrap.querySelectorAll('[data-toggle-active]').forEach(b => b.addEventListener('click', async () => {
           const uid = b.dataset.toggleActive;
@@ -1386,17 +1448,7 @@
             ctx.toast('تعذر تحديث الحالة: ' + (err?.message || err), 'error');
           }
         }));
-        wrap.querySelectorAll('[data-toggle-role]').forEach(b => b.addEventListener('click', async () => {
-          const uid = b.dataset.toggleRole;
-          const next = b.dataset.nextRole;
-          try {
-            await cloud.setMemberRole(uid, next);
-            ctx.toast(next === 'admin' ? 'تمت ترقية العضو إلى أدمن بنجاح' : 'تم خفض الصلاحية إلى عضو', 'success');
-            loadAndDraw();
-          } catch (err) {
-            ctx.toast('تعذر تغيير الصلاحية: ' + (err?.message || err), 'error');
-          }
-        }));
+
         wrap.querySelectorAll('[data-del-member]').forEach(b => b.addEventListener('click', async () => {
           if (!confirm(`هل تريد حذف العضو «${b.dataset.memberName}» نهائيًا؟`)) return;
           try {

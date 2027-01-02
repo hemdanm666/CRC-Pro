@@ -103,7 +103,7 @@ function clampStr(v, max) {
 
 function safeHttpsUrl(v) {
   const s = clampStr(v, 2048);
-  return /^https:\/\/.*/i.test(s) ? s : '';
+  return /^https:\/\/.*/.test(s) ? s : '';
 }
 
 function safeDateStr(v) {
@@ -139,12 +139,15 @@ function buildSettingsDoc(state, uid) {
     address: clampStr(c.address, 300),
     currency: clampStr(c.currency || 'ر.س', 20),
     footerNote: clampStr(c.footerNote, 300),
-    logo: clampStr(c.logo, 180000),
+    logo: (() => {
+      const s = clampStr(c.logo, 180000);
+      return (s === '' || /^https:\/\/.*/.test(s) || /^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(s)) ? s : '';
+    })(),
     printStyle: clampStr(c.printStyle || 'gold', 30)
   };
   return {
     company: safeCompany,
-    inactiveDays: Math.min(3650, Math.max(1, Number(state.sales?.inactiveDays) || 60)),
+    inactiveDays: Math.round(Math.min(3650, Math.max(1, Number(state.sales?.inactiveDays) || 60))),
     repAliases: cleanObj(state.sales?.repAliases || {}),
     clientAliases: cleanObj(state.sales?.clientAliases || {}),
     mergeHistory: cleanObj((state.sales?.mergeHistory || []).slice(-100)),
@@ -283,7 +286,7 @@ async function ensureUserProfile(u) {
       uid: u.uid,
       displayName: clampStr(u.displayName || (u.email ? u.email.split('@')[0] : 'مستخدم'), 100),
       photoURL: safeHttpsUrl(u.photoURL || ''),
-      role: ownerFlag ? 'admin' : 'member',
+      role: ownerFlag ? 'admin' : 'viewer',
       active: ownerFlag ? true : false,
       isOwnerAdmin: ownerFlag ? true : false,
       createdAt: now,
@@ -466,6 +469,10 @@ async function attachWorkspaceListeners() {
           if (typeof callbacks.onAuthState === 'function') callbacks.onAuthState(getAuthSummary());
         } else if (prevAdmin !== isAdmin()) {
           if (isAdmin()) attachAdminMemberListener();
+          else {
+            memberUnsubs.forEach((fn) => { try { fn(); } catch (_) {} });
+            memberUnsubs = [];
+          }
           if (typeof callbacks.onAuthState === 'function') callbacks.onAuthState(getAuthSummary());
         }
       },
@@ -489,6 +496,13 @@ function attachAdminMemberListener() {
   ));
 }
 
+function normalizeRole(role) {
+  if (role === 'admin') return 'admin';
+  if (role === 'viewer') return 'viewer';
+  if (role === 'editor' || role === 'member') return 'editor';
+  return 'viewer';
+}
+
 function isAdmin() {
   if (isBootstrappedUser(currentUser)) return true;
   return Boolean(currentProfile && currentProfile.role === 'admin' && currentProfile.active === true);
@@ -499,7 +513,14 @@ function isActive() {
   return Boolean(currentProfile && currentProfile.active === true);
 }
 
+function canWrite() {
+  if (isAdmin()) return true;
+  if (!isActive()) return false;
+  return normalizeRole(currentProfile?.role) === 'editor';
+}
+
 function getAuthSummary() {
+  const effectiveRole = isAdmin() ? 'admin' : normalizeRole(currentProfile?.role);
   return {
     ready: Boolean(app),
     signedIn: Boolean(currentUser),
@@ -508,7 +529,8 @@ function getAuthSummary() {
     emailVerified: Boolean(currentUser?.emailVerified),
     displayName: currentProfile?.displayName || currentUser?.displayName || '',
     photoURL: currentProfile?.photoURL || currentUser?.photoURL || '',
-    role: isAdmin() ? 'admin' : 'member',
+    role: effectiveRole,
+    canWrite: canWrite(),
     active: isActive(),
     isOwnerAdmin: Boolean(currentProfile?.isOwnerAdmin || isBootstrappedUser(currentUser))
   };
@@ -528,6 +550,10 @@ async function commitOps(ops) {
 
 async function pushDiffToCloud(state) {
   if (!currentUser || !isActive() || !initializedCloud || isApplyingRemote) return;
+  if (!canWrite()) {
+    setSyncStatus('saved', 'مشاهدة التقارير فقط');
+    return;
+  }
   const uid = currentUser.uid;
   const adminFlag = isAdmin();
   const ops = [];
@@ -592,7 +618,7 @@ async function pushDiffToCloud(state) {
 }
 
 function scheduleSync(state) {
-  if (!currentUser || !isActive() || !initializedCloud || isApplyingRemote) return;
+  if (!currentUser || !isActive() || !initializedCloud || isApplyingRemote || !canWrite()) return;
   clearTimeout(syncTimer);
   setSyncStatus('saving', 'جاري الحفظ سحابيًا...');
   syncTimer = setTimeout(() => { pushDiffToCloud(state); }, 350);
@@ -600,6 +626,7 @@ function scheduleSync(state) {
 
 async function uploadAllState(state) {
   if (!currentUser || !isActive()) throw new Error('يرجى تسجيل الدخول بحساب مفعّل أولاً.');
+  if (!canWrite()) throw new Error('حسابك بصلاحية «مشاهدة التقارير فقط» — لا يمكنك رفع أو تعديل البيانات.');
   const uid = currentUser.uid;
   const adminFlag = isAdmin();
   const ops = [];
@@ -760,6 +787,7 @@ async function listMembers() {
     const u = d.data();
     return {
       ...u,
+      role: normalizeRole(u.role),
       email: privMap.get(d.id) || ''
     };
   }).sort((a, b) => Number(Boolean(a.active)) - Number(Boolean(b.active)) || (a.displayName || '').localeCompare(b.displayName || '', 'ar'));
@@ -767,9 +795,21 @@ async function listMembers() {
 
 async function setMemberRole(uid, role) {
   if (!isAdmin()) throw new Error('صلاحية الأدمن مطلوبة.');
+  const safeRole = ['admin', 'editor', 'viewer'].includes(role) ? role : 'viewer';
   const ref = doc(db, 'users', uid);
   try {
-    await updateDoc(ref, { role: role === 'admin' ? 'admin' : 'member', updatedAt: new Date().toISOString() });
+    await updateDoc(ref, { role: safeRole, updatedAt: new Date().toISOString() });
+  } catch (err) {
+    throw handleFirestoreError(err, 'update', `users/${uid}`);
+  }
+}
+
+async function approveMember(uid, role = 'editor') {
+  if (!isAdmin()) throw new Error('صلاحية الأدمن مطلوبة.');
+  const safeRole = ['admin', 'editor', 'viewer'].includes(role) ? role : 'viewer';
+  const ref = doc(db, 'users', uid);
+  try {
+    await updateDoc(ref, { active: true, role: safeRole, updatedAt: new Date().toISOString() });
   } catch (err) {
     throw handleFirestoreError(err, 'update', `users/${uid}`);
   }
@@ -807,10 +847,13 @@ window.MaCloud = {
   getAuthSummary,
   isAdmin,
   isActive,
+  canWrite,
+  normalizeRole,
   scheduleSync,
   uploadAllState,
   listMembers,
   setMemberRole,
+  approveMember,
   setMemberActive,
   deleteMember
 };

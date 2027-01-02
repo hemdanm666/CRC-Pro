@@ -17,7 +17,7 @@
     'sales-reps': { title: 'تقرير أداء مسؤولي المبيعات', sub: 'مقارنة شاملة مع زر طباعة فردي باسم المندوب مزينًا في منتصف الصفحة' },
     'sales-merge': { title: 'مركز دمج وتوحيد أسماء المناديب', sub: 'كشف تلقائي ذكي + قواعد دائمة تُطبق على الاستيراد + تراجع (Undo)' },
     'sales-quotes': { title: 'عروض الأسعار ومعدل التحويل', sub: 'فصل التحويل المباشر عن التنفيذ عبر مندوب آخر وقياس القيمة' },
-    'sales-balances': { title: 'أرصدة العملاء وأعمار الديون', sub: 'إجمالي المستحق عليهم فقط تلقائيًا (0-30 / 31-60 / 61-90 / +90 يوم)' },
+    'sales-balances': { title: 'أرصدة العملاء ومدة المديونية', sub: 'إجمالي المستحق فقط وعدد أيام التأخير عن السداد من تاريخ الفاتورة' },
     'sales-invoices': { title: 'سجل فواتير المبيعات', sub: 'إدارة الفواتير وتسجيل الدفعات الجزئية وكشف المرتجعات' },
     'sales-import': { title: 'استيراد CSV الذكي', sub: 'يدعم العربية تلقائيًا ويطبّق قواعد دمج المناديب عند الاستيراد' },
     'sales-audit': { title: 'مدقق دقة وجودة البيانات', sub: 'كشف الأرقام المكررة وفروق المدفوع/المتبقي والأسماء المتشابهة' },
@@ -353,7 +353,7 @@
     }
 
     // PWA In-App Update Button (updates version cleanly without reinstalling or losing localStorage data!)
-    const APP_VERSION = 'v8';
+    const APP_VERSION = 'v9';
     window.MA_PRO_VERSION = APP_VERSION;
     let updateToastShown = false;
 
@@ -703,10 +703,19 @@
       if (av) av.src = (summary.photoURL && /^https?:\/\//i.test(summary.photoURL)) ? summary.photoURL : 'icons/icon-192.png';
       if (nm) nm.textContent = summary.displayName || summary.email.split('@')[0];
       if (rl) {
-        rl.textContent = summary.role === 'admin' ? 'أدمن' : 'عضو';
-        rl.className = `badge ${summary.role === 'admin' ? 'badge-teal' : 'badge-muted'} btn-hide-xs`;
+        if (summary.role === 'admin') {
+          rl.textContent = 'أدمن';
+          rl.className = 'badge badge-teal btn-hide-xs';
+        } else if (summary.role === 'editor') {
+          rl.textContent = 'إضافة بيانات';
+          rl.className = 'badge badge-success btn-hide-xs';
+        } else {
+          rl.textContent = 'مشاهدة فقط';
+          rl.className = 'badge badge-warning btn-hide-xs';
+        }
       }
     }
+    document.body.classList.toggle('viewer-mode', summary.role === 'viewer');
     if (navTeam) navTeam.classList.toggle('hidden', summary.role !== 'admin');
     if (ui.view === 'team' && summary.role !== 'admin') ui.view = 'sales-dash';
     render();
@@ -768,7 +777,7 @@
       const cleanUrl = new URL(location.href);
       cleanUrl.searchParams.delete('ma_refresh');
       history.replaceState(null, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
-      setTimeout(() => toast(`تم تحديث تطبيق MA PRO بنجاح — الإصدار الحالي (${window.MA_PRO_VERSION || 'v8'})`, 'success'), 300);
+      setTimeout(() => toast(`تم تحديث تطبيق MA PRO بنجاح — الإصدار الحالي (${window.MA_PRO_VERSION || 'v9'})`, 'success'), 300);
     }
 
     appState = window.CrcState.load();
